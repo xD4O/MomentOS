@@ -118,7 +118,7 @@ export default function RecordConsole({
     (async () => {
       if (!window.isSecureContext) {
         setMessage(
-          "Recording requires a secure context. Open Memento via localhost or " +
+          "Recording requires a secure context. Open MomentOS via localhost or " +
             "HTTPS (e.g. tailscale serve) — camera and mic are blocked on plain " +
             "HTTP addresses."
         );
@@ -139,7 +139,7 @@ export default function RecordConsole({
       if (!cam && !mic) {
         setMessage(
           "No camera or microphone on this machine. Recording happens in your " +
-            "browser — the DGX only stores and transcribes. Open Memento on a " +
+            "browser — the DGX only stores and transcribes. Open MomentOS on a " +
             "device with a camera or mic (laptop, phone) via the HTTPS URL."
         );
         setMode("error");

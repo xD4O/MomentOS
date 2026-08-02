@@ -206,3 +206,10 @@ ON CONFLICT (id) DO NOTHING;
 ALTER TABLE entries ADD COLUMN IF NOT EXISTS archived_at timestamptz;
 CREATE INDEX IF NOT EXISTS entries_archived ON entries (user_id, archived_at DESC)
   WHERE archived_at IS NOT NULL AND deleted_at IS NULL;
+
+-- Typed entries: journaling when a camera or a quiet room isn't available.
+-- They carry no media, so the worker's media_uri IS NULL branch already
+-- indexes them without transcription.
+ALTER TABLE entries DROP CONSTRAINT IF EXISTS entries_kind_check;
+ALTER TABLE entries ADD CONSTRAINT entries_kind_check
+  CHECK (kind IN ('video_log','audio_log','live_session','text_log'));

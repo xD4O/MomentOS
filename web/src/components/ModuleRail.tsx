@@ -11,6 +11,7 @@ const GROUPS: { title: string; mods: Mod[] }[] = [
     mods: [
       { href: "/live", gx: "◉", label: "Live", hot: true },
       { href: "/record", gx: "●", label: "Record", hot: true },
+      { href: "/compose", gx: "✎", label: "Write" },
     ],
   },
   {

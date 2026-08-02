@@ -1,10 +1,20 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db, USER_ID } from "@/lib/db";
+import { normalizeAgentModel } from "@/lib/elevenlabs";
 
 const THEMES = ["amber", "cryo", "botanic", "nebula"];
 const VOICES = [
   "marin", "cedar", "alloy", "ash", "ballad", "coral", "echo", "sage",
   "shimmer", "verse",
+];
+const PROVIDERS = ["openai", "elevenlabs"];
+// Agent-side models only. The _v2_5 ids are rejected by the agent endpoint for
+// English agents even though plain text-to-speech accepts them. Flash is the
+// low-latency pick; multilingual_v2 trades latency for fidelity.
+const EL_MODELS = [
+  "eleven_flash_v2",
+  "eleven_turbo_v2",
+  "eleven_multilingual_v2",
 ];
 
 export async function GET() {
@@ -26,6 +36,15 @@ export async function GET() {
             settings->>'realtime_model' AS realtime_model,
             settings->>'openai_key' IS NOT NULL AS has_key_override,
             right(settings->>'openai_key', 4) AS key_tail,
+            coalesce(settings->>'voice_provider', '') AS voice_provider,
+            settings->>'eleven_key' IS NOT NULL AS has_eleven_key,
+            right(settings->>'eleven_key', 4) AS eleven_key_tail,
+            settings->>'eleven_voice' AS eleven_voice,
+            settings->>'eleven_model' AS eleven_model,
+            settings->>'eleven_agent_id' AS eleven_agent_id,
+            settings->>'eleven_stability' AS eleven_stability,
+            settings->>'eleven_similarity' AS eleven_similarity,
+            settings->>'eleven_speed' AS eleven_speed,
             journal_started_on::text AS started
      FROM users WHERE id = $1`,
     [USER_ID]
@@ -39,6 +58,19 @@ export async function GET() {
     env_key_present: !!process.env.OPENAI_API_KEY,
     voices: VOICES,
     themes: THEMES,
+    voice_provider:
+      r.voice_provider || process.env.VOICE_PROVIDER || "openai",
+    eleven_voice: r.eleven_voice ?? process.env.ELEVENLABS_VOICE_ID ?? "",
+    eleven_model: normalizeAgentModel(
+      r.eleven_model ?? process.env.ELEVENLABS_MODEL ?? "eleven_flash_v2"
+    ),
+    eleven_agent_id:
+      r.eleven_agent_id ?? process.env.ELEVENLABS_AGENT_ID ?? "",
+    eleven_stability: Number(r.eleven_stability ?? 0.5),
+    eleven_similarity: Number(r.eleven_similarity ?? 0.75),
+    eleven_speed: Number(r.eleven_speed ?? 1.0),
+    eleven_env_key_present: !!process.env.ELEVENLABS_API_KEY,
+    eleven_models: EL_MODELS,
   });
 }
 
@@ -149,6 +181,77 @@ export async function PATCH(req: NextRequest) {
       );
     await setSetting("openai_key", k);
     return NextResponse.json({ ok: true });
+  }
+
+  // ── ElevenLabs ──────────────────────────────────────────────────────────
+  if (typeof body.voiceProvider === "string") {
+    if (!PROVIDERS.includes(body.voiceProvider))
+      return NextResponse.json({ error: "unknown provider" }, { status: 400 });
+    await setSetting("voice_provider", body.voiceProvider);
+    return NextResponse.json({ ok: true });
+  }
+  if (typeof body.elevenKey === "string") {
+    const k = body.elevenKey.trim();
+    if (k === "") {
+      await setSetting("eleven_key", null); // fall back to .env
+      return NextResponse.json({ ok: true, cleared: true });
+    }
+    // Deliberately loose: ElevenLabs has shipped both `sk_…` and bare-hex keys,
+    // and locking out a valid key is worse than letting the API reject it.
+    if (/\s/.test(k) || k.length < 20)
+      return NextResponse.json(
+        { error: "That doesn't look like an ElevenLabs key." },
+        { status: 400 }
+      );
+    await setSetting("eleven_key", k);
+    return NextResponse.json({ ok: true });
+  }
+  if (typeof body.elevenVoice === "string") {
+    const v = body.elevenVoice.trim();
+    // A pasted id is authoritative — we only reject shapes that cannot be one,
+    // so a public voice that isn't in the account library still saves.
+    if (v !== "" && !/^[A-Za-z0-9_-]{16,64}$/.test(v))
+      return NextResponse.json(
+        { error: "That doesn't look like a voice ID." },
+        { status: 400 }
+      );
+    await setSetting("eleven_voice", v || null);
+    return NextResponse.json({ ok: true });
+  }
+  if (typeof body.elevenModel === "string") {
+    // normalize first, so a retired _v2_5 id is healed rather than rejected
+    const m = normalizeAgentModel(body.elevenModel.trim());
+    if (m !== "" && !EL_MODELS.includes(m))
+      return NextResponse.json({ error: "unknown model" }, { status: 400 });
+    await setSetting("eleven_model", m || null);
+    return NextResponse.json({ ok: true });
+  }
+  if (typeof body.elevenAgentId === "string") {
+    const a = body.elevenAgentId.trim().slice(0, 80);
+    await setSetting("eleven_agent_id", a || null);
+    return NextResponse.json({ ok: true });
+  }
+  // Voice character sliders. Ranges are ElevenLabs': 0–1 for the two blends,
+  // 0.7–1.2 for speed.
+  const SLIDERS: Record<string, [number, number]> = {
+    elevenStability: [0, 1],
+    elevenSimilarity: [0, 1],
+    elevenSpeed: [0.7, 1.2],
+  };
+  for (const [field, [lo, hi]] of Object.entries(SLIDERS)) {
+    const v = body[field];
+    if (typeof v === "number") {
+      if (!Number.isFinite(v) || v < lo || v > hi)
+        return NextResponse.json(
+          { error: `${field} must be between ${lo} and ${hi}` },
+          { status: 400 }
+        );
+      const key = field
+        .replace(/^eleven/, "eleven_")
+        .toLowerCase();
+      await setSetting(key, String(v));
+      return NextResponse.json({ ok: true });
+    }
   }
 
   const name = String(body.displayName ?? "").trim().slice(0, 40);

@@ -1,0 +1,335 @@
+import { db, USER_ID } from "@/lib/db";
+
+/**
+ * Server-side ElevenLabs client.
+ *
+ * The API key never leaves this process: voice lists and previews are proxied
+ * through our own routes, and the browser only ever receives the short-lived
+ * conversation token minted for a single live session. Same contract the
+ * OpenAI key already has in api/agent/session.
+ */
+
+export const EL_API = "https://api.elevenlabs.io";
+
+// Two different domains, and they do NOT accept the same ids. The agent
+// endpoint rejects the _v2_5 models outright for English agents ("English
+// Agents must use turbo or flash v2"), while plain /text-to-speech takes them
+// happily. Flash is the low-latency choice for a live conversation;
+// multilingual_v2 is the higher-fidelity one worth the latency on a recap.
+export const DEFAULT_AGENT_MODEL = "eleven_flash_v2";
+export const DEFAULT_TTS_MODEL = "eleven_multilingual_v2";
+
+/**
+ * Agent models the API will actually accept, keyed by what might be stored.
+ * A _v2_5 id saved before this was understood would otherwise dead-end on a
+ * 400 that the Settings dropdown cannot clear, so it is healed on read.
+ */
+const AGENT_MODEL_ALIASES: Record<string, string> = {
+  eleven_flash_v2_5: "eleven_flash_v2",
+  eleven_turbo_v2_5: "eleven_turbo_v2",
+};
+
+export function normalizeAgentModel(model: string): string {
+  return AGENT_MODEL_ALIASES[model] ?? model;
+}
+
+export type ElevenConfig = {
+  key: string | null;
+  voiceId: string | null;
+  model: string;
+  agentId: string | null;
+  stability: number;
+  similarity: number;
+  speed: number;
+};
+
+/** Per-user overrides live in users.settings; .env values are the fallback. */
+export async function elevenConfig(): Promise<ElevenConfig> {
+  const { rows } = await db.query(
+    `SELECT settings->>'eleven_key'        AS key,
+            settings->>'eleven_voice'      AS voice,
+            settings->>'eleven_model'      AS model,
+            settings->>'eleven_agent_id'   AS agent_id,
+            settings->>'eleven_stability'  AS stability,
+            settings->>'eleven_similarity' AS similarity,
+            settings->>'eleven_speed'      AS speed
+     FROM users WHERE id = $1`,
+    [USER_ID]
+  );
+  const s = rows[0] ?? {};
+  const num = (v: string | null, fallback: number) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? n : fallback;
+  };
+  return {
+    key: s.key || process.env.ELEVENLABS_API_KEY || null,
+    voiceId: s.voice || process.env.ELEVENLABS_VOICE_ID || null,
+    model: normalizeAgentModel(
+      s.model || process.env.ELEVENLABS_MODEL || DEFAULT_AGENT_MODEL
+    ),
+    agentId: s.agent_id || process.env.ELEVENLABS_AGENT_ID || null,
+    stability: num(s.stability, 0.5),
+    similarity: num(s.similarity, 0.75),
+    speed: num(s.speed, 1.0),
+  };
+}
+
+/** Which realtime provider the live agent should use. */
+export async function voiceProvider(): Promise<"openai" | "elevenlabs"> {
+  const { rows } = await db.query(
+    `SELECT settings->>'voice_provider' AS p FROM users WHERE id = $1`,
+    [USER_ID]
+  );
+  const p = rows[0]?.p || process.env.VOICE_PROVIDER || "openai";
+  return p === "elevenlabs" ? "elevenlabs" : "openai";
+}
+
+class ElevenError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+async function el(
+  key: string,
+  path: string,
+  init: RequestInit = {}
+): Promise<Response> {
+  const res = await fetch(`${EL_API}${path}`, {
+    ...init,
+    headers: {
+      "xi-api-key": key,
+      ...(init.body ? { "Content-Type": "application/json" } : {}),
+      ...(init.headers ?? {}),
+    },
+  });
+  if (!res.ok) {
+    const detail = await res.text().catch(() => "");
+    // 401 is by far the most common failure and deserves a plain-English hint
+    throw new ElevenError(
+      res.status,
+      res.status === 401
+        ? "ElevenLabs rejected the API key."
+        : `ElevenLabs ${res.status}: ${detail.slice(0, 300)}`
+    );
+  }
+  return res;
+}
+
+export type Voice = {
+  voice_id: string;
+  name: string;
+  category: string | null;
+  labels: Record<string, string> | null;
+  preview_url: string | null;
+  description: string | null;
+};
+
+/**
+ * The account's voices. Paginates to completion — a cloned-voice-heavy account
+ * can run past the 100/page cap, and a voice missing from the picker looks
+ * exactly like a bug.
+ */
+export async function listVoices(key: string): Promise<Voice[]> {
+  const out: Voice[] = [];
+  let token: string | null = null;
+  for (let page = 0; page < 20; page++) {
+    const qs = new URLSearchParams({ page_size: "100" });
+    if (token) qs.set("next_page_token", token);
+    const res = await el(key, `/v2/voices?${qs}`);
+    const data = await res.json();
+    for (const v of data.voices ?? []) {
+      out.push({
+        voice_id: v.voice_id,
+        name: v.name,
+        category: v.category ?? null,
+        labels: v.labels ?? null,
+        preview_url: v.preview_url ?? null,
+        description: v.description ?? null,
+      });
+    }
+    if (!data.has_more || !data.next_page_token) break;
+    token = data.next_page_token;
+  }
+  return out;
+}
+
+/**
+ * Resolve a single voice id to its metadata. Used to put a name against an id
+ * pasted straight into Settings, including voices that were never in the
+ * account library and so never appear in listVoices().
+ *
+ * ElevenLabs remaps legacy public ids onto the account's own instance of that
+ * voice, so the id it echoes back is often NOT the one asked for — and that
+ * echoed id 404s if you look it up again. Both synthesize fine, but only the
+ * id the caller supplied round-trips, so that is the one kept as the identity;
+ * the remapped one is reported separately.
+ */
+export async function getVoice(
+  key: string,
+  voiceId: string
+): Promise<Voice & { canonical_id: string | null }> {
+  const res = await el(key, `/v1/voices/${encodeURIComponent(voiceId)}`);
+  const v = await res.json();
+  return {
+    voice_id: voiceId,
+    canonical_id: v.voice_id && v.voice_id !== voiceId ? v.voice_id : null,
+    name: v.name,
+    category: v.category ?? null,
+    labels: v.labels ?? null,
+    preview_url: v.preview_url ?? null,
+    description: v.description ?? null,
+  };
+}
+
+/** Non-streaming TTS. Returns the raw audio bytes. */
+export async function speak(
+  key: string,
+  voiceId: string,
+  text: string,
+  opts: { model?: string; stability?: number; similarity?: number; speed?: number } = {}
+): Promise<ArrayBuffer> {
+  const res = await el(key, `/v1/text-to-speech/${encodeURIComponent(voiceId)}`, {
+    method: "POST",
+    body: JSON.stringify({
+      text,
+      model_id: opts.model ?? DEFAULT_TTS_MODEL,
+      voice_settings: {
+        stability: opts.stability ?? 0.5,
+        similarity_boost: opts.similarity ?? 0.75,
+        speed: opts.speed ?? 1.0,
+      },
+    }),
+  });
+  return res.arrayBuffer();
+}
+
+/**
+ * Mint a WebRTC session token for a live conversation. Short-lived and scoped
+ * to one conversation, so it is safe to hand to the browser.
+ */
+export async function conversationToken(
+  key: string,
+  agentId: string
+): Promise<{ token: string; conversationId: string | null }> {
+  const res = await el(
+    key,
+    `/v1/convai/conversation/token?agent_id=${encodeURIComponent(agentId)}`
+  );
+  const data = await res.json();
+  return { token: data.token, conversationId: data.conversation_id ?? null };
+}
+
+/**
+ * Client tools the agent may call. Unlike OpenAI's Realtime API, these cannot
+ * be supplied per-conversation — they are part of the agent definition, which
+ * is why provisioning is a first-class action rather than dashboard homework.
+ * The browser executes them and returns the result (see LiveConsole).
+ */
+// `parameters` is a JSON Schema object here — not the array of parameter
+// descriptors the docs show, which the API rejects with a 422.
+const CLIENT_TOOLS = [
+  {
+    type: "client",
+    name: "search_journal",
+    description:
+      "Search the journaler's past entries (semantic + keyword). Returns matching transcript moments with SOL day, entry title, and timestamp. Use before referencing the past.",
+    expects_response: true,
+    response_timeout_secs: 15,
+    parameters: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "what to look for" },
+      },
+      required: ["query"],
+    },
+  },
+  {
+    type: "client",
+    name: "create_pin",
+    description:
+      "Pin a reminder or note for the journaler. Use whenever they ask to remember, note, or be reminded of something. Confirm aloud after pinning.",
+    expects_response: true,
+    response_timeout_secs: 15,
+    parameters: {
+      type: "object",
+      properties: {
+        text: { type: "string", description: "what to pin, in their words" },
+        due: {
+          type: "string",
+          description:
+            "due date YYYY-MM-DD if time-bound, resolved from today; omit for undated notes",
+        },
+      },
+      required: ["text"],
+    },
+  },
+];
+
+/**
+ * Create the Memento agent in the user's ElevenLabs account.
+ *
+ * Everything that makes the agent *Memento* — the prompt built from the
+ * journal, the voice — is sent per-conversation as an override, so this
+ * provisions a deliberately bare shell plus the tools. Overrides are disabled
+ * by default on new agents, hence the explicit client_overrides block: without
+ * it ElevenLabs silently ignores the prompt we send and the agent answers as a
+ * generic assistant.
+ */
+export async function provisionAgent(
+  key: string,
+  voiceId: string | null,
+  model: string
+): Promise<string> {
+  const res = await el(key, "/v1/convai/agents/create", {
+    method: "POST",
+    body: JSON.stringify({
+      name: "Memento",
+      conversation_config: {
+        agent: {
+          prompt: {
+            prompt:
+              "You are Memento, a voice journaling companion. Your full instructions are supplied per-conversation.",
+            tools: CLIENT_TOOLS,
+          },
+          first_message: "",
+          language: "en",
+        },
+        tts: {
+          ...(voiceId ? { voice_id: voiceId } : {}),
+          model_id: model,
+        },
+      },
+      // NB: the key is `overrides.conversation_config_override`, not
+      // `client_overrides`. The wrong key is accepted with a 200 and then
+      // silently ignored, leaving every flag false — which shows up much later
+      // as the agent answering as a generic assistant instead of as Memento.
+      platform_settings: {
+        overrides: {
+          conversation_config_override: {
+            agent: {
+              prompt: { prompt: true },
+              first_message: true,
+              language: true,
+            },
+            tts: {
+              voice_id: true,
+              model_id: true,
+              stability: true,
+              similarity_boost: true,
+              speed: true,
+            },
+          },
+        },
+      },
+    }),
+  });
+  const data = await res.json();
+  const id = data.agent_id ?? data.agentId;
+  if (!id) throw new ElevenError(502, "ElevenLabs did not return an agent_id.");
+  return id;
+}
+
+export { ElevenError };

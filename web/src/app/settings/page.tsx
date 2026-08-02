@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import About from "@/components/About";
 
@@ -29,6 +29,97 @@ export default function SettingsPage() {
   const [keyInput, setKeyInput] = useState("");
   const [keyStatus, setKeyStatus] = useState<string>("");
   const [voiceMsg, setVoiceMsg] = useState<string | null>(null);
+
+  // ElevenLabs
+  type ElVoice = { voice_id: string; name: string; category: string | null };
+  const [provider, setProvider] = useState<"openai" | "elevenlabs">("openai");
+  const [elKeyInput, setElKeyInput] = useState("");
+  const [elKeyStatus, setElKeyStatus] = useState("");
+  const [elVoices, setElVoices] = useState<ElVoice[]>([]);
+  const [elVoice, setElVoice] = useState("");
+  const [elModel, setElModel] = useState("eleven_flash_v2");
+  const [elModels, setElModels] = useState<string[]>([]);
+  const [elAgent, setElAgent] = useState("");
+  const [elTuning, setElTuning] = useState({
+    stability: 0.5,
+    similarity: 0.75,
+    speed: 1.0,
+  });
+  const [elMsg, setElMsg] = useState<string | null>(null);
+  const [elBusy, setElBusy] = useState<string | null>(null);
+  const [elVoiceLookup, setElVoiceLookup] = useState<{
+    id: string;
+    name: string | null;
+    mapped: boolean;
+  } | null>(null);
+  const previewRef = useRef<HTMLAudioElement | null>(null);
+  const resolveSeqRef = useRef(0);
+
+  // Always-on
+  const [ao, setAo] = useState({
+    enabled: false,
+    wake: "hey memento",
+    phrase_set: false,
+    idle_s: 900,
+    warn_s: 30,
+  });
+  const [aoPhrase, setAoPhrase] = useState("");
+  const [aoMsg, setAoMsg] = useState<string | null>(null);
+  const [aoBusy, setAoBusy] = useState(false);
+
+  useEffect(() => {
+    fetch("/api/alwayson")
+      .then((r) => r.json())
+      .then((d) => setAo((prev) => ({ ...prev, ...d })))
+      .catch(() => {});
+  }, []);
+
+  const aoPatch = (body: Record<string, unknown>) =>
+    fetch("/api/alwayson", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+
+  const saveAlwaysOn = async () => {
+    setAoBusy(true);
+    setAoMsg(null);
+    try {
+      for (const body of [
+        { wake: ao.wake },
+        { idleSeconds: ao.idle_s },
+        { warnSeconds: ao.warn_s },
+        ...(aoPhrase.trim() ? [{ phrase: aoPhrase.trim() }] : []),
+      ]) {
+        const res = await aoPatch(body);
+        if (!res.ok) {
+          setAoMsg((await res.json()).error ?? "Save failed.");
+          return;
+        }
+      }
+      if (aoPhrase.trim()) {
+        setAo((p) => ({ ...p, phrase_set: true }));
+        setAoPhrase("");
+      }
+      setAoMsg("Saved.");
+    } finally {
+      setAoBusy(false);
+    }
+  };
+
+  const toggleAlwaysOn = async () => {
+    const res = await aoPatch({ enabled: !ao.enabled });
+    if (!res.ok) {
+      setAoMsg((await res.json()).error ?? "Could not change that.");
+      return;
+    }
+    setAo((p) => ({ ...p, enabled: !p.enabled }));
+    setAoMsg(
+      !ao.enabled
+        ? "Always-on is on — arm the microphone from the pill at bottom right."
+        : "Always-on is off."
+    );
+  };
 
   const THEME_META: Record<string, { label: string; swatch: string }> = {
     amber: { label: "Ares Ice", swatch: "#7FD4E8" },
@@ -72,8 +163,175 @@ export default function SettingsPage() {
               ? "using server .env key"
               : "no key configured"
         );
+        setProvider(d.voice_provider === "elevenlabs" ? "elevenlabs" : "openai");
+        setElVoice(d.eleven_voice ?? "");
+        setElModel(d.eleven_model ?? "eleven_flash_v2");
+        setElModels(d.eleven_models ?? []);
+        setElAgent(d.eleven_agent_id ?? "");
+        setElTuning({
+          stability: d.eleven_stability ?? 0.5,
+          similarity: d.eleven_similarity ?? 0.75,
+          speed: d.eleven_speed ?? 1.0,
+        });
+        setElKeyStatus(
+          d.has_eleven_key
+            ? `override active (…${d.eleven_key_tail})`
+            : d.eleven_env_key_present
+              ? "using server .env key"
+              : "no key configured"
+        );
       });
   }, []);
+
+  // Voices are fetched server-side (the key never reaches the browser), so
+  // this only fires once a key exists.
+  const loadVoices = async () => {
+    setElBusy("voices");
+    setElMsg(null);
+    try {
+      const res = await fetch("/api/elevenlabs/voices");
+      const d = await res.json();
+      if (!res.ok) {
+        setElMsg(d.message ?? "Could not load voices.");
+        return;
+      }
+      setElVoices(d.voices ?? []);
+      if (!elVoice && d.voices?.length) setElVoice(d.voices[0].voice_id);
+      setElMsg(`${d.voices?.length ?? 0} voices loaded.`);
+    } finally {
+      setElBusy(null);
+    }
+  };
+
+  /**
+   * Put a name against whatever id is in the field. The id is authoritative
+   * either way — this is a label, not a gate — so an unresolved id is a note,
+   * not an error.
+   *
+   * A loaded voice resolves during render; only an id that isn't in the
+   * library costs a round trip. The fetched result carries its id so a stale
+   * name can never be shown against a newer one.
+   */
+  const knownName =
+    elVoices.find((v) => v.voice_id === elVoice.trim())?.name ?? null;
+  const lookedUp = elVoiceLookup?.id === elVoice.trim() ? elVoiceLookup : null;
+  const elVoiceName = knownName ?? lookedUp?.name ?? null;
+  const elVoiceMapped = !knownName && !!lookedUp?.mapped;
+
+  useEffect(() => {
+    const id = elVoice.trim();
+    if (!id || elVoices.some((v) => v.voice_id === id)) return;
+    // let typing settle before asking the server
+    const seq = ++resolveSeqRef.current;
+    const t = setTimeout(async () => {
+      try {
+        const res = await fetch(`/api/elevenlabs/voices/${encodeURIComponent(id)}`);
+        const d = await res.json();
+        // a slower earlier lookup must not overwrite a newer one
+        if (seq !== resolveSeqRef.current) return;
+        setElVoiceLookup({
+          id,
+          name: d.voice?.name ?? (d.unresolved ? `⚠ ${d.reason}` : null),
+          // a legacy public id that ElevenLabs points at another voice record
+          mapped: !!d.voice?.canonical_id,
+        });
+      } catch {
+        /* offline — the id still saves */
+      }
+    }, 400);
+    return () => clearTimeout(t);
+  }, [elVoice, elVoices]);
+
+  const patch = (body: Record<string, unknown>) =>
+    fetch("/api/account", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+
+  const pickProvider = async (p: "openai" | "elevenlabs") => {
+    setProvider(p);
+    await patch({ voiceProvider: p });
+    setElMsg(
+      p === "elevenlabs"
+        ? "ElevenLabs is now driving live sessions."
+        : "Back to OpenAI Realtime for live sessions."
+    );
+  };
+
+  const previewVoice = async () => {
+    if (!elVoice) {
+      setElMsg("Pick a voice first.");
+      return;
+    }
+    setElBusy("preview");
+    setElMsg(null);
+    try {
+      const res = await fetch("/api/elevenlabs/preview", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          voiceId: elVoice,
+          // lets you audition before committing the key to the database
+          key: elKeyInput.trim() || undefined,
+        }),
+      });
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        setElMsg(d.message ?? "Preview failed.");
+        return;
+      }
+      const url = URL.createObjectURL(await res.blob());
+      previewRef.current?.pause();
+      const audio = new Audio(url);
+      previewRef.current = audio;
+      audio.onended = () => URL.revokeObjectURL(url);
+      await audio.play();
+    } finally {
+      setElBusy(null);
+    }
+  };
+
+  const provisionAgent = async () => {
+    setElBusy("agent");
+    setElMsg(null);
+    try {
+      const res = await fetch("/api/elevenlabs/agent", { method: "POST" });
+      const d = await res.json();
+      if (!res.ok) {
+        setElMsg(d.message ?? "Provisioning failed.");
+        return;
+      }
+      setElAgent(d.agentId);
+      setElMsg(`Agent ready (${d.agentId.slice(0, 16)}…).`);
+    } finally {
+      setElBusy(null);
+    }
+  };
+
+  const saveEleven = async () => {
+    setElBusy("save");
+    setElMsg(null);
+    try {
+      if (elKeyInput.trim() !== "") {
+        const res = await patch({ elevenKey: elKeyInput.trim() });
+        if (!res.ok) {
+          setElMsg((await res.json()).error ?? "Key rejected.");
+          return;
+        }
+        setElKeyStatus(`override active (…${elKeyInput.trim().slice(-4)})`);
+        setElKeyInput("");
+      }
+      await patch({ elevenVoice: elVoice });
+      await patch({ elevenModel: elModel });
+      await patch({ elevenStability: elTuning.stability });
+      await patch({ elevenSimilarity: elTuning.similarity });
+      await patch({ elevenSpeed: elTuning.speed });
+      setElMsg("Saved — takes effect on the next session.");
+    } finally {
+      setElBusy(null);
+    }
+  };
 
   const saveAccent = async (hex: string) => {
     setAccent(hex);
@@ -441,6 +699,30 @@ export default function SettingsPage() {
         <div className="label mb-3" style={{ color: "var(--amber)" }}>
           Voice Agent
         </div>
+
+        <div className="mb-4">
+          <div className="label mb-1">Provider</div>
+          <p className="label mb-2" style={{ whiteSpace: "normal", opacity: 0.7 }}>
+            Who runs the live conversation. OpenAI is speech-to-speech and lower
+            latency; ElevenLabs gives you your own cloned or picked voice.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {([
+              ["openai", "OpenAI Realtime"],
+              ["elevenlabs", "ElevenLabs Agents"],
+            ] as const).map(([value, text]) => (
+              <button
+                key={value}
+                className={provider === value ? "chip" : "chip dim"}
+                style={{ cursor: "pointer", padding: ".35em .8em" }}
+                onClick={() => pickProvider(value)}
+              >
+                {text}
+              </button>
+            ))}
+          </div>
+        </div>
+
         <div className="grid gap-3 sm:grid-cols-2">
           <label className="flex flex-col gap-1">
             <span className="label">voice</span>
@@ -496,6 +778,287 @@ export default function SettingsPage() {
         <p className="label mt-3" style={{ whiteSpace: "normal", maxWidth: "56ch" }}>
           The key is stored in your local database and used only by this server to
           mint ephemeral session tokens — it is never sent to the browser.
+        </p>
+
+        <div className="mt-5 border-t pt-4" style={{ borderColor: "var(--line-dim)" }}>
+          <div className="label mb-1" style={{ color: "var(--cyan)" }}>
+            ElevenLabs
+          </div>
+          <p className="label mb-3" style={{ whiteSpace: "normal", opacity: 0.7, maxWidth: "56ch" }}>
+            Used for live sessions when ElevenLabs is the selected provider, and
+            for recap narration whenever a key is set.
+          </p>
+
+          <label className="flex flex-col gap-1">
+            <span className="label">api key · {elKeyStatus}</span>
+            <div className="flex gap-2">
+              <input
+                type="password"
+                value={elKeyInput}
+                onChange={(e) => setElKeyInput(e.target.value)}
+                placeholder="sk_… (leave blank to keep current)"
+                autoComplete="off"
+                className="mono flex-1 px-3 py-2 text-sm outline-none"
+                style={field}
+              />
+              {elKeyStatus.startsWith("override") && (
+                <button
+                  className="chip dim"
+                  style={{ cursor: "pointer" }}
+                  onClick={async () => {
+                    await patch({ elevenKey: "" });
+                    setElKeyStatus("using server .env key");
+                    setElMsg("Key override cleared — back to the server .env key.");
+                  }}
+                >
+                  clear override
+                </button>
+              )}
+            </div>
+          </label>
+
+          <div className="mt-3 grid gap-3 sm:grid-cols-2">
+            <label className="flex flex-col gap-1">
+              <span className="label">
+                voice id
+                {elVoiceName && (
+                  <span
+                    style={{
+                      color: elVoiceName.startsWith("⚠")
+                        ? "var(--crit)"
+                        : "var(--amber)",
+                    }}
+                    title={
+                      elVoiceMapped
+                        ? "A legacy public voice ID. ElevenLabs points it at your account's own copy of that voice, which is the name shown. Synthesis works either way."
+                        : undefined
+                    }
+                  >
+                    {" · "}
+                    {elVoiceName}
+                    {elVoiceMapped ? " ↦" : ""}
+                  </span>
+                )}
+              </span>
+              <div className="flex gap-2">
+                <input
+                  value={elVoice}
+                  onChange={(e) => setElVoice(e.target.value.trim())}
+                  placeholder="paste a voice ID, or pick below"
+                  spellCheck={false}
+                  autoComplete="off"
+                  className="mono flex-1 px-3 py-2 text-sm outline-none"
+                  style={field}
+                />
+                <button
+                  className="chip"
+                  style={{ cursor: "pointer" }}
+                  onClick={previewVoice}
+                  disabled={elBusy === "preview"}
+                  title="Hear this voice say a line of Memento's"
+                >
+                  {elBusy === "preview" ? "…" : "▶"}
+                </button>
+              </div>
+              <div className="mt-1 flex gap-2">
+                <select
+                  value={elVoices.some((v) => v.voice_id === elVoice) ? elVoice : ""}
+                  onChange={(e) => e.target.value && setElVoice(e.target.value)}
+                  className="mono flex-1 px-3 py-2 text-sm outline-none"
+                  style={field}
+                >
+                  <option value="">
+                    {elVoices.length
+                      ? `— ${elVoices.length} voices on your account —`
+                      : "— load voices —"}
+                  </option>
+                  {elVoices.map((v) => (
+                    <option key={v.voice_id} value={v.voice_id}>
+                      {v.name}
+                      {v.category ? ` · ${v.category}` : ""}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  className="chip dim"
+                  style={{ cursor: "pointer" }}
+                  onClick={loadVoices}
+                  disabled={elBusy === "voices"}
+                  title="Fetch the voices on your ElevenLabs account"
+                >
+                  {elBusy === "voices" ? "…" : "↻"}
+                </button>
+              </div>
+            </label>
+
+            <label className="flex flex-col gap-1">
+              <span className="label">model</span>
+              <select
+                value={elModel}
+                onChange={(e) => setElModel(e.target.value)}
+                className="mono px-3 py-2 text-sm outline-none"
+                style={field}
+              >
+                {elModels.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+
+          <div className="mt-3 grid gap-3 sm:grid-cols-3">
+            {(
+              [
+                ["stability", "stability", 0, 1, 0.05],
+                ["similarity", "similarity", 0, 1, 0.05],
+                ["speed", "speed", 0.7, 1.2, 0.05],
+              ] as const
+            ).map(([key, label, min, max, step]) => (
+              <label key={key} className="flex flex-col gap-1">
+                <span className="label">
+                  {label} · {elTuning[key].toFixed(2)}
+                </span>
+                <input
+                  type="range"
+                  min={min}
+                  max={max}
+                  step={step}
+                  value={elTuning[key]}
+                  onChange={(e) =>
+                    setElTuning((t) => ({ ...t, [key]: Number(e.target.value) }))
+                  }
+                  style={{ accentColor: "var(--amber)" }}
+                />
+              </label>
+            ))}
+          </div>
+
+          <div className="mt-3 flex flex-wrap items-center gap-3">
+            <button className="btn" onClick={saveEleven} disabled={elBusy === "save"}>
+              {elBusy === "save" ? "Saving…" : "▸ Save ElevenLabs Settings"}
+            </button>
+            <button
+              className="chip dim"
+              style={{ cursor: "pointer" }}
+              onClick={provisionAgent}
+              disabled={elBusy === "agent"}
+              title="Creates the Memento agent in your ElevenLabs account with client overrides enabled"
+            >
+              {elBusy === "agent"
+                ? "provisioning…"
+                : elAgent
+                  ? "re-provision agent"
+                  : "provision agent"}
+            </button>
+            {elAgent && (
+              <span className="label" title={elAgent}>
+                agent {elAgent.slice(0, 14)}…
+              </span>
+            )}
+            {elMsg && <span className="label">{elMsg}</span>}
+          </div>
+
+          {provider === "elevenlabs" && !elAgent && (
+            <p className="label mt-3" style={{ whiteSpace: "normal", color: "var(--crit)" }}>
+              No agent provisioned yet — live sessions will refuse to start until
+              you hit Provision Agent.
+            </p>
+          )}
+          <p className="label mt-3" style={{ whiteSpace: "normal", maxWidth: "56ch", opacity: 0.7 }}>
+            ElevenLabs plays the agent through its own audio graph, so on that
+            provider a session recording captures your side only. The transcript
+            is saved in full either way.
+          </p>
+        </div>
+      </section>
+
+      <section className="panel mb-6 px-5 py-4">
+        <div className="label mb-3" style={{ color: "var(--amber)" }}>
+          Always-On Listening
+        </div>
+        <p className="label mb-3" style={{ whiteSpace: "normal", opacity: 0.7, maxWidth: "58ch" }}>
+          Idle listening runs entirely on this machine — a local model gates
+          every clip, and nothing reaches a paid provider until the wake word
+          actually matches.
+        </p>
+
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="flex flex-col gap-1">
+            <span className="label">wake phrase</span>
+            <input
+              value={ao.wake}
+              onChange={(e) => setAo({ ...ao, wake: e.target.value })}
+              placeholder="hey memento"
+              className="mono px-3 py-2 text-sm outline-none"
+              style={field}
+            />
+          </label>
+          <label className="flex flex-col gap-1">
+            <span className="label">
+              unlock phrase · {ao.phrase_set ? "set" : "not set"}
+            </span>
+            <input
+              type="password"
+              value={aoPhrase}
+              onChange={(e) => setAoPhrase(e.target.value)}
+              placeholder="three words, spoken to unlock"
+              autoComplete="off"
+              className="mono px-3 py-2 text-sm outline-none"
+              style={field}
+            />
+          </label>
+          <label className="flex flex-col gap-1">
+            <span className="label">lock after (seconds idle)</span>
+            <input
+              type="number"
+              min={60}
+              max={7200}
+              value={ao.idle_s}
+              onChange={(e) => setAo({ ...ao, idle_s: Number(e.target.value) })}
+              className="mono px-3 py-2 text-sm outline-none"
+              style={field}
+            />
+          </label>
+          <label className="flex flex-col gap-1">
+            <span className="label">spoken warning (seconds before)</span>
+            <input
+              type="number"
+              min={5}
+              max={300}
+              value={ao.warn_s}
+              onChange={(e) => setAo({ ...ao, warn_s: Number(e.target.value) })}
+              className="mono px-3 py-2 text-sm outline-none"
+              style={field}
+            />
+          </label>
+        </div>
+
+        <div className="mt-3 flex flex-wrap items-center gap-3">
+          <button className="btn" onClick={saveAlwaysOn} disabled={aoBusy}>
+            {aoBusy ? "Saving…" : "▸ Save Always-On"}
+          </button>
+          <button
+            className={ao.enabled ? "chip" : "chip dim"}
+            style={{ cursor: "pointer" }}
+            onClick={toggleAlwaysOn}
+            title={
+              ao.phrase_set
+                ? undefined
+                : "Set an unlock phrase first — without one a lock-out has no way back in by voice."
+            }
+          >
+            {ao.enabled ? "enabled ✓" : "disabled"}
+          </button>
+          {aoMsg && <span className="label">{aoMsg}</span>}
+        </div>
+
+        <p className="label mt-3" style={{ whiteSpace: "normal", maxWidth: "58ch", opacity: 0.7 }}>
+          The unlock phrase is stored as a hash and only ever compared here. It
+          is spoken aloud, so it guards against the microphone being tripped by
+          a television or a passing conversation — not against someone standing
+          in the room who can hear you say it.
         </p>
       </section>
 

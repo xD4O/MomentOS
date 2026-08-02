@@ -4,6 +4,7 @@ import { cookies } from "next/headers";
 import Link from "next/link";
 import { db, USER_ID } from "@/lib/db";
 import { SESSION_COOKIE, verifySession } from "@/lib/authToken";
+import AlwaysOn from "@/components/AlwaysOn";
 import ModuleRail from "@/components/ModuleRail";
 import MissionClock from "@/components/MissionClock";
 import VoidField from "@/components/VoidField";
@@ -22,11 +23,11 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "MEMENTO — Personal Log",
+  title: "MOMENTOS — Personal Log",
   description: "A live journal you talk to.",
   appleWebApp: {
     capable: true,
-    title: "MEMENTO",
+    title: "MOMENTOS",
     statusBarStyle: "black-translucent",
   },
   icons: {
@@ -158,7 +159,7 @@ export default async function RootLayout({
       .filter(Boolean)
       .join("") || null;
 
-  // Memento's stock appearance. These are the shipped defaults, applied
+  // MomentOS's stock appearance. These are the shipped defaults, applied
   // whenever a preference has never been set; colours stay on the preset
   // palette unless the user picks a custom accent or signal.
   // Re-validated here too: these land in data attributes, so only known
@@ -200,7 +201,7 @@ export default async function RootLayout({
           <>
         <header className="strip">
           <Link href="/" className="wordmark">
-            MEMENT<span className="dot">O</span>
+            MOMENT<span className="dot">O</span>S
           </Link>
           <span className="div" />
 
@@ -246,6 +247,9 @@ export default async function RootLayout({
           <ModuleRail />
           <div className="stage">{children}</div>
         </div>
+
+        {/* In the layout so voice-driven navigation never remounts the mic */}
+        <AlwaysOn />
 
         <footer className="ticker" aria-hidden="true">
           <span>

@@ -9,6 +9,7 @@ Transcripts are derived data: safe to re-run on any entry by resetting its
 status to 'uploaded'.
 """
 
+import gc
 import os
 import signal
 import subprocess
@@ -589,13 +590,51 @@ def _norm_clip(src: Path, start: float, dur: float, out: Path) -> bool:
         return False
 
 
-def _tts(text: str, out: Path, voice: str = "marin") -> bool:
-    """Voiceover via OpenAI TTS; recap ships silent-narration if unavailable.
-    Voice priority: TTS_VOICE env override > the agent's configured voice —
-    so the narrator sounds like the Memento you talk to."""
+def _eleven_tts(text: str, out: Path, key: str, voice_id: str,
+                settings: dict) -> bool:
+    """Voiceover via ElevenLabs. Same contract as _tts: True on a usable file.
+    Uses the higher-fidelity multilingual model rather than the realtime one —
+    a recap is rendered overnight, so latency is worth nothing here."""
     import urllib.request
+    try:
+        body = json.dumps({
+            "text": text[:2000],
+            "model_id": os.environ.get("ELEVENLABS_TTS_MODEL",
+                                       "eleven_multilingual_v2"),
+            "voice_settings": {
+                "stability": float(settings.get("stability") or 0.5),
+                "similarity_boost": float(settings.get("similarity") or 0.75),
+                "speed": float(settings.get("speed") or 1.0),
+            },
+        }).encode()
+        req = urllib.request.Request(
+            f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}",
+            data=body,
+            headers={"xi-api-key": key, "Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=120) as resp:
+            out.write_bytes(resp.read())
+        return out.stat().st_size > 1000
+    except Exception as e:  # noqa: BLE001
+        print(f"[worker] elevenlabs voiceover failed: {e}", flush=True)
+        return False
+
+
+def _tts(text: str, out: Path, voice: str = "marin",
+         eleven: dict | None = None) -> bool:
+    """Voiceover for the recap; ships silent-narration if unavailable.
+    ElevenLabs wins when a key and voice are configured — that is an explicit
+    choice of narrator — otherwise OpenAI TTS, whose voice priority is
+    TTS_VOICE env override > the agent's configured voice, so the narrator
+    sounds like the Memento you talk to."""
+    import urllib.request
+    if not text:
+        return False
+    if eleven and eleven.get("key") and eleven.get("voice_id"):
+        if _eleven_tts(text, out, eleven["key"], eleven["voice_id"], eleven):
+            return True
+        # fall through to OpenAI rather than shipping a silent recap
     key = os.environ.get("OPENAI_API_KEY")
-    if not key or not text:
+    if not key:
         return False
     try:
         body = json.dumps({
@@ -745,11 +784,24 @@ def generate_weekly_recap(conn, week_start, summary: str, mood: str | None):
         script = f"Mission week {int(mission_week)}. {summary}"
         if mood:
             script += f" Overall mood: {mood}."
-        agent_voice = conn.execute(
-            """SELECT coalesce(settings->>'voice', %s) FROM users WHERE id = %s""",
+        agent_voice, el_key, el_voice, el_stab, el_sim, el_speed = conn.execute(
+            """SELECT coalesce(settings->>'voice', %s),
+                      settings->>'eleven_key',
+                      settings->>'eleven_voice',
+                      settings->>'eleven_stability',
+                      settings->>'eleven_similarity',
+                      settings->>'eleven_speed'
+               FROM users WHERE id = %s""",
             (os.environ.get("REALTIME_VOICE", "marin"), USER_ID),
-        ).fetchone()[0]
-        if _tts(script, vo, voice=agent_voice):
+        ).fetchone()
+        eleven = {
+            "key": el_key or os.environ.get("ELEVENLABS_API_KEY"),
+            "voice_id": el_voice or os.environ.get("ELEVENLABS_VOICE_ID"),
+            "stability": el_stab,
+            "similarity": el_sim,
+            "speed": el_speed,
+        }
+        if _tts(script, vo, voice=agent_voice, eleven=eleven):
             narrator = _narrate(vo, td)
             if narrator:
                 # narrator opens the recap speaking the summary, then the clips
@@ -1105,6 +1157,12 @@ def process_live_session(conn, entry_id, media_uri):
 
 
 def process(conn, model, entry_id, media_uri, kind):
+    """`model` is unused: the transcription model is loaded per entry and freed
+    as soon as the transcript exists. On unified-memory hardware the GPU shares
+    one pool with everything else, so holding whisper resident between entries
+    starves Ollama of the headroom it needs to load the embedding model — which
+    fails as a bare 500 from /api/embed, nowhere near the real cause."""
+    del model
     if kind == "live_session" or media_uri is None:
         process_live_session(conn, entry_id, media_uri)
         return
@@ -1115,7 +1173,8 @@ def process(conn, model, entry_id, media_uri, kind):
         duration = media_duration(media)
         extract_audio(media, wav)
 
-        seg_iter, _info = model.transcribe(
+        asr = load_model()
+        seg_iter, _info = asr.transcribe(
             str(wav), word_timestamps=True, vad_filter=True
         )
 
@@ -1127,6 +1186,11 @@ def process(conn, model, entry_id, media_uri, kind):
             ]
             rows.append((entry_id, i, seg.start, seg.end, seg.text.strip(),
                          json.dumps(words)))
+
+        # Hand the GPU back before anything touches Ollama. transcribe() is
+        # lazy, so this has to come after the loop above has drained it.
+        del asr, seg_iter
+        gc.collect()
 
         # Thumbnail (video entries only) — derived data, stored next to the original
         thumb_uri = None
@@ -1189,8 +1253,104 @@ def process(conn, model, entry_id, media_uri, kind):
 SUMMARY_CHECK_S = float(os.environ.get("SUMMARY_CHECK_S", "300"))
 
 
+# ── Wake-word ASR listener ────────────────────────────────────────────────
+# Always-on listening transcribes a short clip on every burst of speech, so
+# this has to be cheap and warm. A separate tiny model stays resident rather
+# than sharing the `small` one the indexing pass uses — a wake check must never
+# queue behind a ten-minute entry being transcribed.
+WAKE_MODEL_NAME = os.environ.get("WAKE_WHISPER_MODEL", "tiny")
+WAKE_PORT = int(os.environ.get("WAKE_ASR_PORT", "8745"))
+_wake_model = None
+_wake_lock = None
+
+
+def _wake_transcribe(audio: bytes) -> str:
+    """Transcribe a short clip. Serialized: concurrent GPU decodes on the same
+    model are not safe, and the clips are short enough that a queue is fine."""
+    global _wake_model
+    from faster_whisper import WhisperModel  # noqa: PLC0415
+
+    with _wake_lock:
+        if _wake_model is None:
+            # GPU first. Note that the stock aarch64 CTranslate2 wheel is built
+            # without CUDA, so on this box the cuda rungs fail and it lands on
+            # cpu — measured at ~400ms for a 3s clip with `base`, which is well
+            # inside what a wake gate needs. The ladder stays so that installing
+            # a CUDA-enabled build is all it takes to move onto the GPU.
+            import ctranslate2  # noqa: PLC0415
+
+            ladder = [("cpu", "int8")]
+            if ctranslate2.get_cuda_device_count() > 0:
+                ladder = [("cuda", "float16"), ("cuda", "int8_float16")] + ladder
+            for device, compute in ladder:
+                try:
+                    _wake_model = WhisperModel(
+                        WAKE_MODEL_NAME, device=device, compute_type=compute)
+                    print(f"[worker] wake asr model={WAKE_MODEL_NAME} "
+                          f"device={device} compute={compute}", flush=True)
+                    break
+                except Exception:  # noqa: BLE001 — try the next backend
+                    continue
+            if _wake_model is None:
+                raise RuntimeError("no usable wake asr backend")
+        with tempfile.NamedTemporaryFile(suffix=".webm", delete=True) as f:
+            f.write(audio)
+            f.flush()
+            segs, _ = _wake_model.transcribe(
+                f.name, language="en", beam_size=1, vad_filter=True)
+            return " ".join(s.text for s in segs).strip()
+
+
+def serve_wake_asr():
+    """Loopback-only ASR for the always-on listener. Bound to 127.0.0.1 and
+    unauthenticated by design — the web app proxies to it and owns the session
+    check, so this never faces the network."""
+    import threading  # noqa: PLC0415
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer  # noqa: PLC0415
+
+    global _wake_lock
+    _wake_lock = threading.Lock()
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *_args):  # quiet: one line per clip is noise
+            pass
+
+        def do_POST(self):  # noqa: N802 — BaseHTTPRequestHandler API
+            if self.path != "/asr":
+                self.send_response(404)
+                self.end_headers()
+                return
+            n = int(self.headers.get("Content-Length") or 0)
+            if n <= 0 or n > 8 * 1024 * 1024:
+                self.send_response(400)
+                self.end_headers()
+                return
+            audio = self.rfile.read(n)
+            try:
+                text = _wake_transcribe(audio)
+                body = json.dumps({"text": text}).encode()
+                self.send_response(200)
+            except Exception as e:  # noqa: BLE001
+                body = json.dumps({"error": str(e)[:200]}).encode()
+                self.send_response(500)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    srv = ThreadingHTTPServer(("127.0.0.1", WAKE_PORT), Handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    print(f"[worker] wake asr listening on 127.0.0.1:{WAKE_PORT}", flush=True)
+
+
 def main():
-    model = load_model()
+    # Not preloaded: process() loads and frees it per entry so the GPU pool is
+    # only held while a transcript is actually being produced.
+    model = None
+    try:
+        serve_wake_asr()
+    except Exception as e:  # noqa: BLE001 — always-on is optional; indexing is not
+        print(f"[worker] wake asr unavailable: {e}", file=sys.stderr, flush=True)
     print("[worker] polling for uploaded entries…", flush=True)
     last_summary_check = 0.0
     while _running:

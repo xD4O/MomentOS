@@ -1,5 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db, USER_ID } from "@/lib/db";
+import {
+  elevenConfig,
+  voiceProvider,
+  conversationToken,
+  ElevenError,
+} from "@/lib/elevenlabs";
 
 export const runtime = "nodejs";
 
@@ -158,7 +164,76 @@ RULES:
 - Use search_journal before referencing the past, as always.
 - Everything you hear is being transcribed into a journal entry; you do not need to summarize unless asked.`;
 
+/**
+ * ElevenLabs Agents path. Same seam as the OpenAI one: mint a short-lived
+ * token server-side, and hand the browser the journal-built prompt as a
+ * per-conversation override. The API key stays here.
+ */
+async function mintElevenSession(instructions: string, listen: boolean) {
+  const cfg = await elevenConfig();
+  if (!cfg.key)
+    return NextResponse.json(
+      {
+        error: "missing_key",
+        message:
+          "No ElevenLabs API key configured. Add one in Settings (Voice Agent) or set ELEVENLABS_API_KEY in memento/.env.",
+      },
+      { status: 501 }
+    );
+  if (!cfg.agentId)
+    return NextResponse.json(
+      {
+        error: "missing_agent",
+        message:
+          "No ElevenLabs agent yet. Open Settings (Voice Agent) and hit Provision Agent.",
+      },
+      { status: 501 }
+    );
+
+  try {
+    const { token, conversationId } = await conversationToken(cfg.key, cfg.agentId);
+    return NextResponse.json({
+      provider: "elevenlabs",
+      token,
+      conversationId,
+      // camelCase: this is the shape @elevenlabs/client expects, passed through
+      overrides: {
+        agent: {
+          prompt: { prompt: instructions },
+          // ElevenLabs waits for the user when the first message is empty,
+          // which is exactly what listen mode wants and converse mode doesn't.
+          firstMessage: listen ? "" : "Hey — how's your day been?",
+          language: "en",
+        },
+        tts: {
+          ...(cfg.voiceId ? { voiceId: cfg.voiceId } : {}),
+          stability: cfg.stability,
+          similarityBoost: cfg.similarity,
+          speed: cfg.speed,
+        },
+      },
+      // ElevenLabs bills per minute, not per token; 0 means "don't guess"
+      ratePerMinute: Number(process.env.ELEVENLABS_RATE_PER_MIN ?? 0),
+    });
+  } catch (e) {
+    const err = e as ElevenError;
+    return NextResponse.json(
+      { error: "elevenlabs_error", detail: err.message },
+      { status: err.status === 401 ? 401 : 502 }
+    );
+  }
+}
+
 export async function POST(req: NextRequest) {
+  const body = await req.json().catch(() => ({}));
+  const listen = body.mode === "listen";
+  const instructions = listen
+    ? LISTEN_INSTRUCTIONS
+    : await buildInstructions();
+
+  if ((await voiceProvider()) === "elevenlabs")
+    return mintElevenSession(instructions, listen);
+
   const { key, voice, model } = await voiceConfig();
   if (!key)
     return NextResponse.json(
@@ -170,11 +245,6 @@ export async function POST(req: NextRequest) {
       { status: 501 }
     );
 
-  const body = await req.json().catch(() => ({}));
-  const listen = body.mode === "listen";
-  const instructions = listen
-    ? LISTEN_INSTRUCTIONS
-    : await buildInstructions();
   const tools = [
     {
       type: "function",
@@ -244,6 +314,7 @@ export async function POST(req: NextRequest) {
       model,
       sdpBase: "https://api.openai.com/v1/realtime/calls",
       api: "ga",
+      provider: "openai",
       rates: RATES,
     });
   }
@@ -275,6 +346,7 @@ export async function POST(req: NextRequest) {
       model,
       sdpBase: "https://api.openai.com/v1/realtime",
       api: "beta",
+      provider: "openai",
       rates: RATES,
     });
   }

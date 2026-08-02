@@ -35,7 +35,7 @@ export default function About() {
       </div>
 
       <p style={{ color: "var(--text)", maxWidth: "54ch", fontSize: ".9rem" }}>
-        Memento is a personal log you talk to — recorded, transcribed and
+        MomentOS is a personal log you talk to — recorded, transcribed and
         indexed entirely on your own hardware.
       </p>
 

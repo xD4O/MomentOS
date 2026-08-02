@@ -18,6 +18,54 @@ type Turn = { speaker: "user" | "agent"; text: string; t: number };
 type RecMode = "video" | "audio" | "off";
 type Presence = "waveform" | "ring" | "avatar";
 type SessionMode = "converse" | "listen";
+type Provider = "openai" | "elevenlabs";
+
+/** Minimal surface of @elevenlabs/client's Conversation that we drive. */
+type ElevenConversation = {
+  endSession: () => Promise<void>;
+  getInputVolume: () => number;
+  getOutputVolume: () => number;
+};
+
+/** Wall clock, behind a call the React compiler won't read as render-impure. */
+const now = () => Date.now();
+
+/** Diagnostics hook — `__memento_pc` in the console during a live session. */
+function exposeDebugHandle(pc: RTCPeerConnection) {
+  (globalThis as unknown as { __memento_pc?: RTCPeerConnection }).__memento_pc = pc;
+}
+
+/**
+ * The two tools the agent can call. Both providers dispatch to the same
+ * handlers — only the transport differs, so the behaviour can't drift.
+ */
+async function runTool(name: string, args: Record<string, unknown>) {
+  try {
+    if (name === "create_pin") {
+      const res = await fetch("/api/pins", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          text: args.text ?? "",
+          due: args.due ?? null,
+          source: "agent",
+        }),
+      });
+      const pin = await res.json();
+      return res.ok
+        ? { pinned: true, kind: pin.kind, due: pin.due ?? null }
+        : { error: "pin failed" };
+    }
+    const res = await fetch("/api/agent/search", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ query: args.query ?? "" }),
+    });
+    return (await res.json()).results ?? [];
+  } catch {
+    return { error: "tool unavailable" };
+  }
+}
 
 // Presence surfaces, cycled in this order:
 //   waveform — layered contours that deform per-angle on speech
@@ -69,6 +117,11 @@ export default function LiveConsole({ sol }: { sol: number }) {
   const presenceRef = useRef<Presence>("waveform");
   const costRef = useRef(0);
   const ratesRef = useRef({ audioIn: 32, audioOut: 64, textIn: 4, textOut: 16 });
+  const convRef = useRef<ElevenConversation | null>(null);
+  const levelRafRef = useRef<number | null>(null);
+  const costTickRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const [provider, setProvider] = useState<Provider>("openai");
+  const providerRef = useRef<Provider>("openai");
 
   useEffect(() => {
     const stored = localStorage.getItem("memento_presence");
@@ -98,7 +151,7 @@ export default function LiveConsole({ sol }: { sol: number }) {
 
   const pushTurn = (speaker: Turn["speaker"], text: string) => {
     if (!text.trim()) return;
-    const t = Math.max(0, (Date.now() - startRef.current) / 1000);
+    const t = Math.max(0, (now() - startRef.current) / 1000);
     const turn = { speaker, text: text.trim(), t };
     turnsRef.current.push(turn);
     setTurns([...turnsRef.current]);
@@ -271,6 +324,15 @@ export default function LiveConsole({ sol }: { sol: number }) {
   const cleanup = () => {
     if (timerRef.current) clearInterval(timerRef.current);
     timerRef.current = null;
+    if (levelRafRef.current) cancelAnimationFrame(levelRafRef.current);
+    levelRafRef.current = null;
+    if (costTickRef.current) clearInterval(costTickRef.current);
+    costTickRef.current = null;
+    // null it first: the SDK fires onDisconnect on teardown, and the handler
+    // uses this ref to tell a hangup apart from our own cleanup
+    const conv = convRef.current;
+    convRef.current = null;
+    conv?.endSession().catch(() => {});
     dcRef.current?.close();
     pcRef.current?.close();
     micRef.current?.getTracks().forEach((t) => t.stop());
@@ -304,20 +366,21 @@ export default function LiveConsole({ sol }: { sol: number }) {
       }
       if (!minted.ok)
         throw new Error(`session mint failed: ${(await minted.json()).detail ?? minted.status}`);
-      const { clientSecret, model, sdpBase, rates } = await minted.json();
+      const session = await minted.json();
+      const { clientSecret, model, sdpBase, rates } = session;
+      const which: Provider =
+        session.provider === "elevenlabs" ? "elevenlabs" : "openai";
+      setProvider(which);
+      providerRef.current = which;
       if (rates) ratesRef.current = rates;
 
+      // The ElevenLabs SDK opens its own mic internally; this capture is for
+      // the session recording (and the user-side level on the OpenAI path).
       const mic = await navigator.mediaDevices.getUserMedia({ audio: true });
       micRef.current = mic;
-
-      const pc = new RTCPeerConnection();
-      pcRef.current = pc;
-      // debug handle for diagnostics (harmless in production)
-      (window as unknown as { __memento_pc?: RTCPeerConnection }).__memento_pc = pc;
-      pc.addTrack(mic.getTracks()[0], mic);
       const audioCtx = new AudioContext();
       audioCtxRef.current = audioCtx;
-      attachAnalyser(audioCtx, mic, "user");
+      if (which === "openai") attachAnalyser(audioCtx, mic, "user");
 
       // Session recording: mix mic + agent audio into one track, plus camera.
       let recStream: MediaStream | null = null;
@@ -340,6 +403,56 @@ export default function LiveConsole({ sol }: { sol: number }) {
         }
         recStream = new MediaStream(tracks);
       }
+
+      if (which === "elevenlabs") {
+        // Loaded on demand — it pulls in LiveKit, and the OpenAI path
+        // shouldn't pay for a bundle it never touches.
+        const { Conversation } = await import("@elevenlabs/client");
+        const conv = (await Conversation.startSession({
+          conversationToken: session.token,
+          connectionType: "webrtc",
+          overrides: session.overrides,
+          clientTools: {
+            search_journal: async (args: Record<string, unknown>) =>
+              JSON.stringify(await runTool("search_journal", args)),
+            create_pin: async (args: Record<string, unknown>) =>
+              JSON.stringify(await runTool("create_pin", args)),
+          },
+          onMessage: ({ message, role }) =>
+            pushTurn(role === "user" ? "user" : "agent", message),
+          onError: (msg: string) => setMessage(msg),
+          onDisconnect: (details) => {
+            // An agent- or error-initiated hangup still has to land the entry.
+            // cleanup() clears convRef first, so our own teardown won't
+            // re-enter end() here.
+            if (details.reason !== "user" && convRef.current) void end();
+          },
+        })) as unknown as ElevenConversation;
+        convRef.current = conv;
+
+        // The SDK owns both audio graphs, so the presence surfaces read its
+        // volume meters instead of our own analysers.
+        const sampleLevels = () => {
+          levelsRef.current.user = conv.getInputVolume();
+          levelsRef.current.agent = conv.getOutputVolume();
+          levelRafRef.current = requestAnimationFrame(sampleLevels);
+        };
+        levelRafRef.current = requestAnimationFrame(sampleLevels);
+
+        // Billed per minute rather than per token; 0 means the rate is unset
+        // and the readout stays hidden rather than claiming $0.00.
+        const perMin = Number(session.ratePerMinute ?? 0);
+        if (perMin > 0)
+          costTickRef.current = setInterval(() => {
+            costRef.current =
+              ((now() - startRef.current) / 60000) * perMin;
+            setCost(costRef.current);
+          }, 5000);
+      } else {
+      const pc = new RTCPeerConnection();
+      pcRef.current = pc;
+      exposeDebugHandle(pc);
+      pc.addTrack(mic.getTracks()[0], mic);
 
       pc.ontrack = (ev) => {
         if (audioRef.current) audioRef.current.srcObject = ev.streams[0];
@@ -440,34 +553,13 @@ export default function LiveConsole({ sol }: { sol: number }) {
           setCost(costRef.current);
         }
         if (e.type === "response.function_call_arguments.done") {
-          let output: unknown;
+          let args: Record<string, unknown> = {};
           try {
-            const args = JSON.parse(e.arguments ?? "{}");
-            if (e.name === "create_pin") {
-              const res = await fetch("/api/pins", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                  text: args.text ?? "",
-                  due: args.due ?? null,
-                  source: "agent",
-                }),
-              });
-              const pin = await res.json();
-              output = res.ok
-                ? { pinned: true, kind: pin.kind, due: pin.due ?? null }
-                : { error: "pin failed" };
-            } else {
-              const res = await fetch("/api/agent/search", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ query: args.query ?? "" }),
-              });
-              output = (await res.json()).results ?? [];
-            }
+            args = JSON.parse(e.arguments ?? "{}");
           } catch {
-            output = { error: "tool unavailable" };
+            /* malformed arguments — runTool still returns a usable shape */
           }
+          const output = await runTool(e.name, args);
           dc.send(
             JSON.stringify({
               type: "conversation.item.create",
@@ -497,8 +589,9 @@ export default function LiveConsole({ sol }: { sol: number }) {
       );
       if (!sdpRes.ok) throw new Error(`WebRTC handshake failed: ${sdpRes.status}`);
       await pc.setRemoteDescription({ type: "answer", sdp: await sdpRes.text() });
+      }
 
-      startRef.current = Date.now();
+      startRef.current = now();
       costRef.current = 0;
       setCost(0);
       if (recStream) {
@@ -522,7 +615,7 @@ export default function LiveConsole({ sol }: { sol: number }) {
       setTurns([]);
       setSeconds(0);
       timerRef.current = setInterval(
-        () => setSeconds(Math.floor((Date.now() - startRef.current) / 1000)),
+        () => setSeconds(Math.floor((now() - startRef.current) / 1000)),
         1000
       );
       setMode("live");
@@ -617,8 +710,21 @@ export default function LiveConsole({ sol }: { sol: number }) {
             presence: {presence} ⇄
           </button>
         )}
+        {mode === "live" && provider === "elevenlabs" && (
+          <span className="chip cyan">via ElevenLabs</span>
+        )}
         {mode === "live" && recMode !== "off" && (
-          <span className="chip dim">recording {recMode}</span>
+          <span
+            className="chip dim"
+            title={
+              provider === "elevenlabs"
+                ? "ElevenLabs plays the agent through its own audio graph, so the recording captures your side only. The full transcript is still saved."
+                : undefined
+            }
+          >
+            recording {recMode}
+            {provider === "elevenlabs" ? " · your side" : ""}
+          </span>
         )}
         {mode === "live" && (
           <span className="chip red">

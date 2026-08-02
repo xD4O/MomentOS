@@ -1,4 +1,4 @@
-# MEMENTO
+# MOMENTOS
 
 **A private journal you talk to.** Record a video or voice log — or hold a
 full-duplex conversation with an agent that has read everything you've ever
@@ -9,7 +9,7 @@ Runs entirely on your own hardware. Transcription, embeddings, concept
 extraction, reflection, vision, and day/week reports are all local models; the
 only optional cloud call is the realtime voice session.
 
-![version](https://img.shields.io/badge/version-0.1.2-e8a33d?style=flat-square)
+![version](https://img.shields.io/badge/version-0.01-e8a33d?style=flat-square)
 ![stack](https://img.shields.io/badge/Next.js-16-0b7285?style=flat-square)
 ![db](https://img.shields.io/badge/Postgres_17-pgvector-336791?style=flat-square)
 ![local](https://img.shields.io/badge/inference-local-3fa46a?style=flat-square)
@@ -512,7 +512,7 @@ on `America/New_York` so days group by local time.
 
 Licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE).
 
-You may use, modify, and share Memento for any **noncommercial** purpose —
+You may use, modify, and share MomentOS for any **noncommercial** purpose —
 personal use, hobby projects, study, research, and use by charitable,
 educational, public research, public safety, health, environmental, and
 government organizations. **Commercial use is not granted.**
