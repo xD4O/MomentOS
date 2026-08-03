@@ -9,11 +9,11 @@ described rather than quoted, since git history is permanent. The unredacted
 copy stays off-repo.
 
 **Repo:** [xD4O/MomentOS](https://github.com/xD4O/MomentOS) — private, `main`,
-tag `v0.01`, 19 commits — 9 inherited from the predecessor repo, 10 from this
-session. Working tree clean at `b6a9acc`.
-Since the rename commit: **40 files, +5018 / −67, 24 new**.
+tag `v0.01`, 22 commits — 9 inherited from the predecessor repo, 13 from this
+session. Working tree clean at `de5e165`.
+Since the rename commit: **40 files, +5106 / −67, 24 new**.
 The tree lives at `~/Desktop/memento` — the directory name is unchanged on
-purpose (§12).
+purpose (§13).
 
 ---
 
@@ -237,11 +237,41 @@ At the time of writing there were three genuinely overdue reminders in the
 journal, so this does something real the moment it is enabled. Off by default,
 with a 90 min gap / 4 per day / quiet 22:00–08:00.
 
+## 7. Settings that didn't stick
+
+**Symptom:** set a wake phrase, enable an agent, refresh — gone.
+
+**It was not the server.** Writes persisted and reads returned them on every
+endpoint when driven directly. What localised it was the database: `agent_tiers`
+held the enabled agents, while `alwayson_wake` was still the untouched default.
+One panel was saving and the other was not.
+
+**Cause:** two conventions had diverged without anyone noticing. The panels
+built later — agents, nudges — wrote on interaction. The earlier ones —
+always-on, ElevenLabs — only wrote when a save button was pressed. So a typed
+wake phrase looked applied, and nothing on screen suggested it had not been
+stored.
+
+**Fix:** everything commits when you set it. Text fields on blur, selects and
+pickers on change, sliders on pointer release — an `onChange` on a range input
+fires on every pixel of the drag, which would have meant dozens of requests per
+adjustment.
+
+**The two exceptions are deliberate:** the unlock phrase and the ElevenLabs API
+key still wait for an explicit button. Both are credentials typed into masked
+fields, and committing a half-typed value on blur either locks you out of your
+own microphone or quietly breaks the integration. Both buttons were relabelled
+to say that is all they now cover.
+
+Worth remembering as a class of bug: it produced no error anywhere. The server
+was healthy, the request was never sent, and the UI gave no sign of unsaved
+state.
+
 ---
 
 # Part two — the machine
 
-## 7. Whisper on the GPU
+## 8. Whisper on the GPU
 
 Both models were silently on **CPU**. PyPI ships only a CPU-only aarch64
 `ctranslate2` (16.9 MB, zero CUDA symbols), so faster-whisper had no CUDA to
@@ -268,7 +298,7 @@ The wake model also moved `tiny` → `base` (`WAKE_WHISPER_MODEL`), which hears
 the name correctly where `tiny` produced "Momento". `base` isn't perfect either
 — if wake misses annoy you, `small` is the next step and cheap now.
 
-## 8. Ollama embeddings 500 — a regression introduced here
+## 9. Ollama embeddings 500 — a regression introduced here
 
 `/api/embed` returned a bare `500`; the real cause was `CUDA error: out of
 memory` in `ggml_cuda_init`. The GB10 shares one 121.7 GiB pool between CPU and
@@ -290,7 +320,7 @@ transcription. Verified: `device=cuda compute=float16` **and** `emb=yes` in the
 same pass. The wake `base` model does stay resident (~184 MiB) — that is what
 keeps wake detection at 65ms.
 
-## 9. Vision analysis — off
+## 10. Vision analysis — off
 
 `qwen2.5vl:7b` needs ~6-8 GiB and cannot load in the available headroom. It had
 **never** worked here: 0 of 4 video entries have a Visual Log, 0 successes
@@ -301,7 +331,7 @@ Ollama logs `evicting a model to make space` on each failed attempt, then
 spends ~11.6s reloading `qwen2.5:7b` for the metadata step. One checkbox to
 reverse: **Settings → Vision Analysis**.
 
-## 10. vLLM — deliberately left alone
+## 11. vLLM — deliberately left alone
 
 `deepseek-v4-flash` holds ~84% of the box, but it is **not** a standalone
 server:
@@ -319,7 +349,7 @@ Compose: `~/DeepSeek-V4-Flash-Dual-DGX-Spark-1M-Context/docker-compose.dspark.ym
 Your call was to leave it. MomentOS works fully without it; the only gain would
 be re-enabling vision.
 
-## 11. Changes outside the repo
+## 12. Changes outside the repo
 
 `git checkout` will **not** undo these.
 
@@ -346,7 +376,7 @@ transcription gets 3.6× slower with **no error**. Check with:
 
 # Part three — reference
 
-## 12. The rename, and why the assistant kept its name
+## 13. The rename, and why the assistant kept its name
 
 **The product is MomentOS. The assistant is still Memento.** That split is
 load-bearing. Normalized, "MomentOS" is `momentos`, which puts two ordinary
@@ -378,7 +408,7 @@ belongs in its own change.
 gitignored and confirmed absent from `origin/main`. One scan hit was a false
 positive: `S3_ACCESS_KEY=memento` is the MinIO *identifier*, not a secret.
 
-## 13. What's left
+## 14. What's left
 
 - **MCP transport** for Codex and Hermes — warm sessions, thread continuity via
   `codex-reply`. Optimisation, not capability.
@@ -392,7 +422,7 @@ positive: `S3_ACCESS_KEY=memento` is the MinIO *identifier*, not a secret.
   confirmation. Deliberately unimplemented rather than present-and-disabled.
 - **Directory rename** to match the product.
 
-## 14. Verification status
+## 15. Verification status
 
 **Verified server-side:** text entries create → index → search; ElevenLabs
 provisioning with tools registered and overrides true; session mint carrying
@@ -409,6 +439,9 @@ entry", answer injection arriving mid-conversation, and the nudge handoff. The
 server halves are confirmed; whether it *feels* right is what a live session
 will show.
 
+Settings persistence is verified per control — set, reload, still there —
+across both repaired panels.
+
 **Lint/build:** `tsc` clean; eslint at the repo's pre-existing baseline
 throughout (LiveConsole 4, RecordConsole 1, settings 1) — no new findings
 anywhere; production build compiles.
@@ -418,7 +451,7 @@ removed, and all feature toggles reset to off. One real thread — *"Advanced
 Memento Features"* — was auto-resolved by a synthetic test entry's reflection
 pass and has been restored to `open`.
 
-## 15. Where things stand right now
+## 16. Where things stand right now
 
 | | |
 |---|---|
