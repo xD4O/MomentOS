@@ -3,6 +3,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import HudOverlay from "@/components/HudOverlay";
+import {
+  claimParkedCommand,
+  onVoiceCommand,
+  type VoiceCommand,
+} from "@/lib/voiceBus";
 
 type Mode = "detecting" | "requesting" | "live" | "recording" | "review" | "uploading" | "error";
 type Capture = "video" | "audio";
@@ -188,6 +193,7 @@ export default function RecordConsole({
     recorderRef.current?.stop();
   };
 
+
   const discard = () => {
     setBlob(null);
     if (reviewUrl) URL.revokeObjectURL(reviewUrl);
@@ -248,6 +254,67 @@ export default function RecordConsole({
     setSeconds(0);
     setMode("review");
   };
+
+  /**
+   * Voice-driven capture.
+   *
+   * Declared after commit/discard on purpose — these handlers call them, and
+   * the compiler rejects reaching a binding declared further down.
+   *
+   * A spoken "stop" has to land the entry outright: there is nobody at the
+   * keyboard to approve the review step, and an entry silently waiting for a
+   * click nobody knows to make is the same as a lost entry.
+   */
+  const autoCommitRef = useRef(false);
+
+  const voiceBegin = async (target: "video" | "audio" | "entry") => {
+    const want: Capture =
+      target === "audio" ? "audio" : hasCam ? "video" : "audio";
+    autoCommitRef.current = false;
+    // reuse an open stream only if it is already the right device
+    if (!streamRef.current || capture !== want) await openStream(want);
+    if (streamRef.current) startRecording();
+  };
+
+  const voiceEnd = (alsoCommit: boolean) => {
+    if (!recorderRef.current || recorderRef.current.state === "inactive") return;
+    autoCommitRef.current = alsoCommit;
+    stopRecording();
+  };
+
+  // The blob only exists once MediaRecorder.onstop has run, which is why the
+  // commit cannot simply follow stopRecording() inline.
+  const commitRef = useRef(commit);
+  useEffect(() => {
+    commitRef.current = commit;
+  });
+  useEffect(() => {
+    if (!blob || !autoCommitRef.current) return;
+    autoCommitRef.current = false;
+    void commitRef.current();
+  }, [blob]);
+
+  // Latest-ref so the subscription below never needs re-binding, and a command
+  // arriving mid-render still reaches the current handlers.
+  const voiceRef = useRef<(c: VoiceCommand) => void>(() => {});
+  useEffect(() => {
+    voiceRef.current = (c) => {
+      if (c.kind === "begin")
+        void voiceBegin(c.target === "text" ? "entry" : c.target);
+      else if (c.kind === "end") voiceEnd(true);
+      else if (c.kind === "cancel") {
+        voiceEnd(false);
+        discard();
+      }
+    };
+  });
+  useEffect(() => {
+    const run = (c: VoiceCommand) => voiceRef.current(c);
+    // a command issued just before this view mounted
+    const parked = claimParkedCommand();
+    if (parked) run(parked);
+    return onVoiceCommand(run);
+  }, []);
 
   const busy = mode === "recording" || mode === "uploading";
 

@@ -140,6 +140,13 @@ ${pinLines || "- none"}
 When the journaler says "remind me", "pin that", "note that down", or gives a
 task with a date, call create_pin immediately — do not just acknowledge.
 
+You can also drive the console. When they ask to see, open, or go to something,
+call show_view rather than describing where it is. If they say they want to
+record, open the capture view with show_view — then tell them the recorder is
+started and stopped by voice, with "Memento, begin video entry" and "Memento,
+stop entry". Those two phrases are handled by the console itself, not by you,
+so never claim to have started or stopped a recording yourself.
+
 OPEN THREADS (unresolved loops — weave in AT MOST one or two, naturally, only
 when relevant; never run down the list):
 ${threadLines || "- none"}
@@ -275,6 +282,19 @@ export async function POST(req: NextRequest) {
           },
         },
         required: ["text"],
+      },
+    },
+    {
+      type: "function",
+      name: "show_view",
+      description:
+        "Open a view in the console for the journaler. Use it whenever they ask to see, open, go to, or pull up part of the journal, and before answering a question the view itself answers better. Views: live, record, write, timeline, search, calendar, pins, catalog, debriefs, stats, story, starmap, vault, profile, settings.",
+      parameters: {
+        type: "object",
+        properties: {
+          view: { type: "string", description: "which view to open" },
+        },
+        required: ["view"],
       },
     },
   ];

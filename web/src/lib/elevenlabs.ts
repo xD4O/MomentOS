@@ -266,6 +266,21 @@ const CLIENT_TOOLS = [
       required: ["text"],
     },
   },
+  {
+    type: "client",
+    name: "show_view",
+    description:
+      "Open a view in the console for the journaler. Use it whenever they ask to see, open, go to, or pull up part of the journal, and before answering a question the view itself answers better. Views: live, record, write, timeline, search, calendar, pins, catalog, debriefs, stats, story, starmap, vault, profile, settings.",
+    expects_response: true,
+    response_timeout_secs: 10,
+    parameters: {
+      type: "object",
+      properties: {
+        view: { type: "string", description: "which view to open" },
+      },
+      required: ["view"],
+    },
+  },
 ];
 
 /**

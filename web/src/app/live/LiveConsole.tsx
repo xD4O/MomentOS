@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import dynamic from "next/dynamic";
+import { VIEWS, viewPath } from "@/lib/voiceBus";
 
 const AvatarLive = dynamic(() => import("@/components/AvatarLive"), {
   ssr: false,
@@ -36,11 +37,25 @@ function exposeDebugHandle(pc: RTCPeerConnection) {
 }
 
 /**
- * The two tools the agent can call. Both providers dispatch to the same
- * handlers — only the transport differs, so the behaviour can't drift.
+ * The tools the agent can call. Both providers dispatch to the same handlers —
+ * only the transport differs, so the behaviour can't drift.
+ *
+ * `nav` is injected rather than imported because routing belongs to the
+ * component; the tool layer stays free of React.
  */
-async function runTool(name: string, args: Record<string, unknown>) {
+async function runTool(
+  name: string,
+  args: Record<string, unknown>,
+  nav?: (view: string) => boolean
+) {
   try {
+    if (name === "show_view") {
+      const view = String(args.view ?? "");
+      if (!nav) return { error: "navigation unavailable" };
+      return nav(view)
+        ? { shown: view }
+        : { error: `unknown view "${view}"`, known: Object.keys(VIEWS) };
+    }
     if (name === "create_pin") {
       const res = await fetch("/api/pins", {
         method: "POST",
@@ -148,6 +163,18 @@ export default function LiveConsole({ sol }: { sol: number }) {
     const el = scrollRef.current;
     if (el) el.scrollTop = el.scrollHeight;
   }, [turns]);
+
+  /**
+   * Route the console by voice. Returns false for an unknown view so the tool
+   * can hand the agent the valid names back instead of failing silently — the
+   * model then usually picks the right one on its next turn.
+   */
+  const navigate = (view: string): boolean => {
+    const path = viewPath(view);
+    if (!path) return false;
+    router.push(path);
+    return true;
+  };
 
   const pushTurn = (speaker: Turn["speaker"], text: string) => {
     if (!text.trim()) return;
@@ -417,6 +444,8 @@ export default function LiveConsole({ sol }: { sol: number }) {
               JSON.stringify(await runTool("search_journal", args)),
             create_pin: async (args: Record<string, unknown>) =>
               JSON.stringify(await runTool("create_pin", args)),
+            show_view: async (args: Record<string, unknown>) =>
+              JSON.stringify(await runTool("show_view", args, navigate)),
           },
           onMessage: ({ message, role }) =>
             pushTurn(role === "user" ? "user" : "agent", message),
@@ -559,7 +588,7 @@ export default function LiveConsole({ sol }: { sol: number }) {
           } catch {
             /* malformed arguments — runTool still returns a usable shape */
           }
-          const output = await runTool(e.name, args);
+          const output = await runTool(e.name, args, navigate);
           dc.send(
             JSON.stringify({
               type: "conversation.item.create",

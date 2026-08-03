@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { emitVoiceCommand } from "@/lib/voiceBus";
 
 /**
  * The always-on spine.
@@ -111,11 +112,24 @@ export default function AlwaysOn() {
             say("Locked.");
             return;
           }
-          // begin/end/cancel land with the capture surfaces in the next pass;
-          // routing already works, so the command is not silently swallowed.
           if (c.kind === "begin") {
-            router.push(c.target === "text" ? "/compose" : "/record");
-            say("Opening capture.");
+            // Typed entries have nothing to drive — just open the view.
+            if (c.target === "text") {
+              router.push("/compose");
+              return;
+            }
+            // Navigate first; the capture view claims the parked command when
+            // it mounts. Leaving /live unmounts the console, which ends the
+            // paid session — so the agent cannot talk over the entry.
+            setStageBoth("recording");
+            emitVoiceCommand(c);
+            router.push("/record");
+            return;
+          }
+          if (c.kind === "end" || c.kind === "cancel") {
+            emitVoiceCommand(c);
+            setStageBoth("armed");
+            return;
           }
           return;
         }
@@ -260,8 +274,11 @@ export default function AlwaysOn() {
 
   /** Idle → spoken warning → lock. Speech of any kind resets the clock. */
   useEffect(() => {
-    // countdown is only rendered while armed, so no state reset is needed here
-    if (!cfg || stage === "off" || stage === "locked") return;
+    // countdown is only rendered while armed, so no state reset is needed here.
+    // Recording is exempt: a quiet stretch mid-entry must not lock the console
+    // and strand the user unable to say "stop" without unlocking first.
+    if (!cfg || stage === "off" || stage === "locked" || stage === "recording")
+      return;
     const id = setInterval(() => {
       const idleMs = Date.now() - lastVoiceRef.current;
       const left = Math.round(cfg.idle_s - idleMs / 1000);
