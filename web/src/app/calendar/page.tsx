@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 
 type DayCell = {
@@ -64,6 +65,13 @@ export default function CalendarPage() {
   const [dayPins, setDayPins] = useState<DayPin[]>([]);
   const [today, setToday] = useState<string>("");
   const [selected, setSelected] = useState<string | null>(null);
+  /**
+   * Reactive, unlike window.location.search — which is read once and never
+   * read again. Routing from /calendar to /calendar?month=… changes only the
+   * query, so Next reuses the page and nothing remounts: asking for a
+   * different month did nothing whatsoever.
+   */
+  const params = useSearchParams();
   const [dayEntries, setDayEntries] = useState<DayEntry[]>([]);
   const [report, setReport] = useState<DayReport>(null);
   const [daySol, setDaySol] = useState<number | null>(null);
@@ -104,7 +112,7 @@ export default function CalendarPage() {
    * the answer.
    */
   useEffect(() => {
-    const q = new URLSearchParams(window.location.search);
+    const q = params;
     const wantMonth = q.get("month");
     // ?month=YYYY-MM turns the page without selecting anything, which is what
     // "show me September" means — there is no day in that request
@@ -126,7 +134,7 @@ export default function CalendarPage() {
     setYear(d.getFullYear());
     setMonth(d.getMonth());
     void openDay(want);
-  }, [openDay]);
+  }, [openDay, params]);
 
   const nav = (delta: number) => {
     const d = new Date(year, month + delta, 1);

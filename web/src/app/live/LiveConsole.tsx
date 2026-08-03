@@ -381,8 +381,11 @@ export async function startHeldSession(opts: {
     if (opts.utterance?.trim())
       setTimeout(
         () =>
-          conv.sendContextualUpdate(
-            `The journaler opened this session by saying: "${opts.utterance}". Respond to that directly rather than greeting them first.`
+          // sendUserMessage, not a contextual update: this has to be answered,
+          // not merely known. A silent update would leave them greeted and
+          // their actual question dropped.
+          conv.sendUserMessage(
+            `${RELAY} The journaler opened this session by saying: "${opts.utterance}". Answer that directly now rather than greeting them.`
           ),
         900
       );
@@ -550,8 +553,8 @@ export default function LiveConsole({ sol }: { sol: number }) {
    * A dispatch outlives the tool call that started it, so the answer has to be
    * pushed back into a conversation that has moved on. Both providers support
    * injecting context without faking a user turn: ElevenLabs has
-   * sendContextualUpdate, and the Realtime API takes a system message followed
-   * by an explicit response.create.
+   * a prompting user message, and the Realtime API takes a system message
+   * followed by an explicit response.create.
    */
   const pendingRef = useRef<Map<string, string>>(new Map());
   const [pendingCount, setPendingCount] = useState(0);
@@ -561,9 +564,18 @@ export default function LiveConsole({ sol }: { sol: number }) {
     setPendingCount(pendingRef.current.size);
   };
 
+  /**
+   * Put something in front of the assistant and have it respond.
+   *
+   * Every caller here wants speech — a dispatched answer, a nudge, the rest of
+   * a wake utterance. On ElevenLabs a contextual update would be silent: it
+   * adds context and never asks for a reply, so the words would wait for the
+   * journaler to speak first. A user message prompts one; the marker keeps it
+   * out of the transcript, since it is ours.
+   */
   const injectContext = (text: string) => {
     if (providerRef.current === "elevenlabs") {
-      convRef.current?.sendContextualUpdate(text);
+      convRef.current?.sendUserMessage(`${RELAY} ${text}`);
       return;
     }
     const dc = dcRef.current;
@@ -946,8 +958,10 @@ export default function LiveConsole({ sol }: { sol: number }) {
                 await runTool("ask_agent", args, navigate, trackDispatch)
               ),
           },
-          onMessage: ({ message, role }) =>
-            pushTurn(role === "user" ? "user" : "agent", message),
+          onMessage: ({ message, role }) => {
+            if (message?.startsWith(RELAY)) return; // our own prompt
+            pushTurn(role === "user" ? "user" : "agent", message);
+          },
           onError: (msg: string) => setMessage(msg),
           onDisconnect: (details) => {
             // An agent- or error-initiated hangup still has to land the entry.
