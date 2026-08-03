@@ -386,6 +386,21 @@ export default function SettingsPage() {
     }
   };
 
+  /**
+   * Same rule as the always-on panel: a control that looks applied should be
+   * applied. Only the API key waits for an explicit action, because it is a
+   * credential typed into a masked field and committing a partial one on blur
+   * would just break the integration.
+   */
+  const saveElField = async (body: Record<string, unknown>) => {
+    const res = await patch(body);
+    if (!res.ok) {
+      setElMsg((await res.json()).error ?? "Save failed.");
+      return;
+    }
+    setElMsg("Saved — takes effect on the next session.");
+  };
+
   const saveEleven = async () => {
     setElBusy("save");
     setElMsg(null);
@@ -921,6 +936,7 @@ export default function SettingsPage() {
                 <input
                   value={elVoice}
                   onChange={(e) => setElVoice(e.target.value.trim())}
+                  onBlur={(e) => saveElField({ elevenVoice: e.target.value.trim() })}
                   placeholder="paste a voice ID, or pick below"
                   spellCheck={false}
                   autoComplete="off"
@@ -940,7 +956,11 @@ export default function SettingsPage() {
               <div className="mt-1 flex gap-2">
                 <select
                   value={elVoices.some((v) => v.voice_id === elVoice) ? elVoice : ""}
-                  onChange={(e) => e.target.value && setElVoice(e.target.value)}
+                  onChange={(e) => {
+                    if (!e.target.value) return;
+                    setElVoice(e.target.value);
+                    void saveElField({ elevenVoice: e.target.value });
+                  }}
                   className="mono flex-1 px-3 py-2 text-sm outline-none"
                   style={field}
                 >
@@ -972,7 +992,10 @@ export default function SettingsPage() {
               <span className="label">model</span>
               <select
                 value={elModel}
-                onChange={(e) => setElModel(e.target.value)}
+                onChange={(e) => {
+                  setElModel(e.target.value);
+                  void saveElField({ elevenModel: e.target.value });
+                }}
                 className="mono px-3 py-2 text-sm outline-none"
                 style={field}
               >
@@ -1005,7 +1028,15 @@ export default function SettingsPage() {
                   value={elTuning[key]}
                   onChange={(e) =>
                     setElTuning((t) => ({ ...t, [key]: Number(e.target.value) }))
-                  }
+                    }
+                    // committed on release, not on every pixel of the drag
+                    onPointerUp={(e) =>
+                      saveElField({
+                        [`eleven${key[0].toUpperCase()}${key.slice(1)}`]: Number(
+                          (e.target as HTMLInputElement).value
+                        ),
+                      })
+                    }
                   style={{ accentColor: "var(--amber)" }}
                 />
               </label>
@@ -1014,7 +1045,7 @@ export default function SettingsPage() {
 
           <div className="mt-3 flex flex-wrap items-center gap-3">
             <button className="btn" onClick={saveEleven} disabled={elBusy === "save"}>
-              {elBusy === "save" ? "Saving…" : "▸ Save ElevenLabs Settings"}
+              {elBusy === "save" ? "Saving…" : "▸ Save API Key"}
             </button>
             <button
               className="chip dim"
