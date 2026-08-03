@@ -104,6 +104,70 @@ async function runTool(
   }
 }
 
+/**
+ * The live session, held outside the component tree.
+ *
+ * Routing by voice unmounts this page — `show_view` navigates, React tears the
+ * component down, and its cleanup used to end the call. So asking to see the
+ * timeline worked and silenced the assistant on the way there.
+ *
+ * The connection therefore lives here, not in refs. The page attaches to it for
+ * display and detaches on unmount; only an explicit end, or the always-on
+ * controller locking, actually closes it.
+ */
+type HeldSession = {
+  provider: Provider;
+  conv: ElevenConversation | null;
+  pc: RTCPeerConnection | null;
+  dc: RTCDataChannel | null;
+  /** detached: an <audio> in the tree would die with the page */
+  audio: HTMLAudioElement | null;
+  mic: MediaStream | null;
+  cam: MediaStream | null;
+  audioCtx: AudioContext | null;
+  recorder: MediaRecorder | null;
+  recChunks: Blob[];
+  turns: Turn[];
+  startedAt: number;
+  cost: number;
+  rates: { audioIn: number; audioOut: number; textIn: number; textOut: number };
+};
+
+let held: HeldSession | null = null;
+
+/** Assignments live here so the component never writes module state directly. */
+function holdSession(h: HeldSession) {
+  held = h;
+}
+function releaseHeld() {
+  held = null;
+}
+
+export function isSessionLive() {
+  return held !== null;
+}
+
+/** Real teardown. The only thing that ends a call. */
+export function closeHeldSession() {
+  if (!held) return;
+  const h = held;
+  releaseHeld();
+  h.conv?.endSession().catch(() => {});
+  try {
+    h.dc?.close();
+    h.pc?.close();
+  } catch {
+    /* already gone */
+  }
+  h.mic?.getTracks().forEach((t) => t.stop());
+  h.cam?.getTracks().forEach((t) => t.stop());
+  if (h.audio) {
+    h.audio.pause();
+    h.audio.srcObject = null;
+  }
+  h.audioCtx?.close().catch(() => {});
+}
+
 // Presence surfaces, cycled in this order:
 //   waveform — layered contours that deform per-angle on speech
 //   ring     — concentric rings that swell with level
@@ -122,6 +186,9 @@ export default function LiveConsole({ sol }: { sol: number }) {
   const router = useRouter();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
+  // Detached on purpose: an <audio> rendered by this page stops playing the
+  // moment the page unmounts, which is exactly what voice routing does.
+  const audioElRef = useRef<HTMLAudioElement | null>(null);
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const dcRef = useRef<RTCDataChannel | null>(null);
   const micRef = useRef<MediaStream | null>(null);
@@ -484,6 +551,16 @@ export default function LiveConsole({ sol }: { sol: number }) {
       rec.stop();
     });
 
+  /** Stop only what belongs to the page. The call keeps running. */
+  const detachUi = () => {
+    if (timerRef.current) clearInterval(timerRef.current);
+    timerRef.current = null;
+    if (levelRafRef.current) cancelAnimationFrame(levelRafRef.current);
+    levelRafRef.current = null;
+    if (costTickRef.current) clearInterval(costTickRef.current);
+    costTickRef.current = null;
+  };
+
   const cleanup = () => {
     if (timerRef.current) clearInterval(timerRef.current);
     timerRef.current = null;
@@ -496,6 +573,7 @@ export default function LiveConsole({ sol }: { sol: number }) {
     const conv = convRef.current;
     convRef.current = null;
     conv?.endSession().catch(() => {});
+    releaseHeld();
     dcRef.current?.close();
     pcRef.current?.close();
     micRef.current?.getTracks().forEach((t) => t.stop());
@@ -510,7 +588,9 @@ export default function LiveConsole({ sol }: { sol: number }) {
     mixDestRef.current = null;
   };
 
-  useEffect(() => cleanup, []);
+  // Detach, never end: navigating away — including the assistant routing the
+  // console by voice — must not hang up on the person talking.
+  useEffect(() => detachUi, []);
 
   const begin = async () => {
     setMessage(null);
@@ -624,7 +704,10 @@ export default function LiveConsole({ sol }: { sol: number }) {
       pc.addTrack(mic.getTracks()[0], mic);
 
       pc.ontrack = (ev) => {
-        if (audioRef.current) audioRef.current.srcObject = ev.streams[0];
+        if (!audioElRef.current) audioElRef.current = new Audio();
+        audioElRef.current.autoplay = true;
+        audioElRef.current.srcObject = ev.streams[0];
+        void audioElRef.current.play().catch(() => {});
         remoteStreamRef.current = ev.streams[0];
         attachAnalyser(audioCtx, ev.streams[0], "agent");
         if (mixDestRef.current)
@@ -787,6 +870,22 @@ export default function LiveConsole({ sol }: { sol: number }) {
         () => setSeconds(Math.floor((now() - startRef.current) / 1000)),
         1000
       );
+      holdSession({
+        provider: which,
+        conv: convRef.current,
+        pc: pcRef.current,
+        dc: dcRef.current,
+        audio: audioElRef.current,
+        mic: micRef.current,
+        cam: camRef.current,
+        audioCtx: audioCtxRef.current,
+        recorder: recorderRef.current,
+        recChunks: recChunksRef.current,
+        turns: turnsRef.current,
+        startedAt: startRef.current,
+        cost: costRef.current,
+        rates: ratesRef.current,
+      });
       setMode("live");
     } catch (e) {
       cleanup();
@@ -834,6 +933,54 @@ export default function LiveConsole({ sol }: { sol: number }) {
   };
 
   /**
+   * Re-attach to a call already in progress.
+   *
+   * Returning to this page mid-conversation — after the assistant routed you
+   * somewhere and back — should show the live session, not an idle console
+   * offering to start another one.
+   */
+  useEffect(() => {
+    if (!held) return;
+    const h = held;
+    convRef.current = h.conv;
+    pcRef.current = h.pc;
+    dcRef.current = h.dc;
+    audioElRef.current = h.audio;
+    micRef.current = h.mic;
+    camRef.current = h.cam;
+    audioCtxRef.current = h.audioCtx;
+    recorderRef.current = h.recorder;
+    recChunksRef.current = h.recChunks;
+    turnsRef.current = h.turns;
+    startRef.current = h.startedAt;
+    costRef.current = h.cost;
+    ratesRef.current = h.rates;
+    providerRef.current = h.provider;
+    // Restoring from a store React cannot see. It cannot move into render:
+    // there is nothing to derive from, only a live connection to adopt.
+    /* eslint-disable react-hooks/set-state-in-effect */
+    setProvider(h.provider);
+    setTurns([...h.turns]);
+    setCost(h.cost);
+    setMode("live");
+    setSeconds(Math.floor((now() - h.startedAt) / 1000));
+    /* eslint-enable react-hooks/set-state-in-effect */
+    timerRef.current = setInterval(
+      () => setSeconds(Math.floor((now() - h.startedAt) / 1000)),
+      1000
+    );
+    if (h.provider === "elevenlabs" && h.conv) {
+      const conv = h.conv;
+      const sample = () => {
+        levelsRef.current.user = conv.getInputVolume();
+        levelsRef.current.agent = conv.getOutputVolume();
+        levelRafRef.current = requestAnimationFrame(sample);
+      };
+      levelRafRef.current = requestAnimationFrame(sample);
+    }
+  }, []);
+
+  /**
    * Auto-start when the always-on controller sent us here.
    *
    * It navigates with ?wake=1 and parks the rest of the utterance, so waking
@@ -848,6 +995,7 @@ export default function LiveConsole({ sol }: { sol: number }) {
   useEffect(() => {
     if (typeof window === "undefined") return;
     if (new URLSearchParams(window.location.search).get("wake") !== "1") return;
+    if (held) return; // already talking; the effect above re-attached
     // strip it so a refresh doesn't silently reopen a paid session
     window.history.replaceState({}, "", window.location.pathname);
     beginRef.current();

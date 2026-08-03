@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { emitVoiceCommand } from "@/lib/voiceBus";
+import { closeHeldSession, isSessionLive } from "@/app/live/LiveConsole";
 
 /**
  * The always-on spine.
@@ -189,6 +190,7 @@ export default function AlwaysOn() {
         if (d.kind === "command") {
           const c = d.command;
           if (c.kind === "lock") {
+            closeHeldSession();
             setStageBoth("locked");
             say("Locked.");
             return;
@@ -336,6 +338,7 @@ export default function AlwaysOn() {
   };
 
   const disarm = useCallback(() => {
+    closeHeldSession();
     if (rafRef.current) cancelAnimationFrame(rafRef.current);
     rafRef.current = null;
     if (idleTimerRef.current) clearInterval(idleTimerRef.current);
@@ -410,6 +413,7 @@ export default function AlwaysOn() {
         if (left > cfg.warn_s) warnedRef.current = false;
       }
       if (left <= 0) {
+        closeHeldSession();
         setStageBoth("locked");
         setCountdown(null);
         say("Locked.");
@@ -436,7 +440,7 @@ export default function AlwaysOn() {
         {stage === "off" && "always-on ready"}
         {stage === "locked" && "locked — say your phrase"}
         {stage === "armed" && (countdown ? `locking in ${countdown}s` : "listening")}
-        {stage === "engaged" && "live"}
+        {stage === "engaged" && (isSessionLive() ? "live" : "connecting…")}
         {stage === "recording" && "recording"}
       </span>
       {stage === "off" && (
