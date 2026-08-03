@@ -9,9 +9,9 @@ described rather than quoted, since git history is permanent. The unredacted
 copy stays off-repo.
 
 **Repo:** [xD4O/MomentOS](https://github.com/xD4O/MomentOS) — private, `main`,
-tag `v0.01`, 31 commits — 9 inherited from the predecessor repo, 22 from this
-session. Working tree clean at `70f6496`.
-Since the rename commit: **46 files, +6145 / −71, 27 new**.
+tag `v0.01`, 35 commits — 9 inherited from the predecessor repo, 26 from this
+session. Working tree clean at `b182e07`.
+Since the rename commit: **46 files, +6449 / −71, 27 new**.
 The tree lives at `~/Desktop/memento` — the directory name is unchanged on
 purpose (§15).
 
@@ -83,7 +83,22 @@ ARMED  ──"hey memento"─────────────────►
 ENGAGED ──silence─────────────────────► ARMED      (paid session closes)
 ARMED  ──idle T──► "locking in 30s"────► LOCKED
 *      ──"memento lock"────────────────► LOCKED
+*      ──"disarm"──────────────────────► OFF       (microphone released)
 ```
+
+**"Disarm" is the one command that does not need the assistant's name** —
+"stand down" and "stop listening" work too. Every other command *starts*
+something, so addressing it by name guards against a stray sentence acting on
+your behalf. This one only ever stops the microphone: the worst a false
+positive does is switch off something you wanted on. Having to address the
+assistant by name to make it stop listening is the wrong way round. It works
+from behind the lock as well, where the alternative was speaking the passphrase
+to unlock a microphone purely in order to switch it off.
+
+Matched with one edit of slack, for the same reason the name gets it — measured
+here, "Disarm" was transcribed **"Dissarm"**. At one edit the only dictionary
+neighbour is "disarms"; two would admit "discard" and "diary". The adjectival
+forms are excluded, so "a disarming smile" does not switch off the microphone.
 
 Idle listening never touches a paid provider: an energy VAD gates audio, and
 only speech-shaped bursts go to the worker's local whisper on `127.0.0.1:8745`.
@@ -183,6 +198,7 @@ cost where reported, full answer or error on expand.
 | `review_understanding` | an evidence-backed audit of how well the journal knows you |
 | `create_pin` | a reminder or note |
 | `show_view` | route the console |
+| `log_conversation` | keep this conversation as an entry — off unless asked |
 | `ask_agent` | anything outside the journal — the web, files, code, another agent |
 
 `search_journal` had computed `entry_id` internally from the start and thrown
@@ -200,7 +216,7 @@ something you neglected, and offers at most one next step sized to a single
 conversation. An honest read of a record, not an assessment of a person.
 
 Note that adding any client tool means **re-provisioning** the ElevenLabs
-agent — they are fixed at provision time. That has now happened five times;
+agent — they are fixed at provision time. That has now happened seven times;
 superseded agents are deleted each time.
 
 ### Live output
@@ -324,9 +340,10 @@ is the warning that stops you being shut out of your own microphone, so it has
 to survive an expired key or no network — and must never wait on a round trip
 to find that out.
 
-**Ending a call now saves the transcript as an entry.** Locking and idling used
-to discard it. A conversation lost because you walked away is precisely the
-failure this thing exists to prevent.
+**Ending a call does not save anything** unless asked. This went the other way
+first — see §9 — on the reasoning that a lost conversation is the failure this
+thing exists to prevent. Real use disagreed, and was right: talking is not
+journaling.
 
 Two limits: the headless path is audio-only (session video recording stays on
 the live view, where a preview shows what is being captured), and it is
@@ -369,6 +386,50 @@ then wait quietly. It is also told its own instructions are not a topic.
 `video/mp4;codecs=avc1,opus` — and served verbatim that is a malformed header:
 the unquoted comma parses as two media types, so the browser refuses to decode.
 Range serving had been correct all along. Only the container is sent now.
+
+### A second round, once the first was fixed
+
+**Answers still needed asking for.** `sendContextualUpdate` only *adds* context
+to a conversation — it never requests a reply. So a dispatched answer arrived
+on time and then sat there until the next thing said gave the assistant a turn
+to use it. `sendUserMessage` is what prompts a response. The injected prompt
+carries a `[relay]` marker and is filtered out of the transcript, since it is
+ours and not something anyone said.
+
+**"Agents" opened the live view.** Not a routing bug — a naming collision.
+Asked for "agents", a model reasonably concludes that agents are the thing you
+talk to. Views now resolve through aliases, which also cover the names the rail
+uses rather than the route: `analysis` and `console` reach `/agents`,
+`telemetry` reaches `/stats`, `reminders` reaches `/pins`.
+
+**Months were unreachable.** The calendar honoured `?day=` only, and "show me
+September" names no day. It takes `?month=YYYY-MM` too now; a day selects, a
+month turns the page.
+
+**A third round.** The calendar still would not change month: the effect read
+`window.location.search` once and depended on `[openDay]`, and routing from
+`/calendar` to `/calendar?month=…` changes only the query — Next reuses the
+page, nothing remounts, the new month is never read. `useSearchParams` is
+reactive. The same staleness had been making day selection unreliable whenever
+you were already on the calendar.
+
+And the fix for silent answers had covered only half the paths: the live view
+kept its own injection, still using a contextual update. With that page open an
+answer *still* waited to be asked for. Every injection now prompts — dispatched
+answers, nudges, and the rest of a wake utterance, which has to be answered
+rather than merely known or the question is dropped in favour of a greeting.
+
+**It works.** Waking, talking from anywhere, routing by voice, opening entries,
+reading the calendar, dispatching to Hermes and Claude Code and hearing the
+answer back — all confirmed aloud.
+
+**It was recording every conversation** — and that one was a judgement call of
+mine, made wrong. Ending a call saved the transcript, on the reasoning that a
+lost conversation is the failure this thing exists to prevent. But talking to
+the assistant is not journaling, and transcribing every passing question buries
+the entries that were actually meant. Off by default now; `log_conversation`
+turns it on when asked, and the prompt says plainly that nothing is kept unless
+they say so, and never to imply otherwise.
 
 ---
 
@@ -538,18 +599,31 @@ the journal prompt; voice preview returning real MP3; wake, command and
 passphrase matching against real synthesized speech; GPU transcription with
 embeddings in the same pass; agent dispatch through the queue for all three
 platforms; the console feed and its live streaming (bytes climbing 0 → 113 →
-476 mid-run, with incremental reads resuming from an arbitrary offset); every nudge gate refusing correctly; the prompt's
-agent list tracking the enabled set both ways.
+476 mid-run, with incremental reads resuming from an arbitrary offset); every
+nudge gate refusing correctly; the prompt's agent list tracking the enabled
+set both ways.
 
-**Verified by real use**, which is where the whole of §9 came from: waking,
-talking, routing, dispatching, and the calendar and entry tools all exercised
-aloud.
+**It works end to end.** Waking, talking from anywhere, routing by voice,
+opening a specific entry, reading and showing a day on the calendar,
+dispatching to Hermes and Claude Code and hearing the answer come back — all
+confirmed aloud, which is where the whole of §9 came from.
 
-**Still unverified.** The parked-command mount race and auto-commit on
-"stop entry" — spoken recording control has not been exercised end to end. The
-proactive nudge handoff. The halo under a real conversation. And every fix in
-§9 was verified as far as types, lint and a clean build; the ones that only
-manifest in a browser are waiting on the next session.
+**Still unverified.** Spoken recording control end to end — the parked-command
+mount race and auto-commit on "stop entry". The proactive nudge handoff.
+Whether the `[relay]` marker keeps injected prompts out of the visible
+transcript on both paths. And the agent console under a live dispatch: its
+endpoint is demonstrably correct — a dispatch observed queued, running, then
+done with its answer inside twelve seconds — but the page itself has not been
+watched while one runs. Every §9 fix is verified as far as types, lint and a
+clean build; the ones that only manifest in a browser are waiting on the next
+session.
+
+The pattern is worth stating plainly, because it has held for two rounds now:
+**nothing found by using this produced an error anywhere.** No exception, no
+failed request, no log line. A malformed header the browser silently refused;
+an answer delivered to a conversation with no turn to spend it on; a producer
+written without its consumer; a view name resolved against the wrong base.
+Types, lint and a green build cannot see any of it.
 
 Settings persistence is verified per control — set, reload, still there —
 across both repaired panels.
@@ -570,9 +644,11 @@ pass and has been restored to `open`.
 | services | `memento-web`, `memento-worker` active |
 | web | `http://localhost:8742` (use localhost — `getUserMedia` needs a secure context) |
 | worker | wake ASR on `:8745`, both whisper models on GPU |
-| voice provider | ElevenLabs; agent carries all seven tools, `turn_timeout` 45s |
+| voice provider | ElevenLabs; agent carries all eight tools, `turn_timeout` 45s |
 | always-on | enabled, phrase set; the readout now sits in the header strip |
 | agents | Claude Code and Hermes enabled |
+| conversation logging | **off** — ask for it per conversation |
+| stopping | say **disarm** (or press stop) — no name needed |
 | proactive nudges | **off** |
 | vision | **off** |
 
