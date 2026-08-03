@@ -299,6 +299,15 @@ const CLIENT_TOOLS = [
   },
   {
     type: "client",
+    name: "review_understanding",
+    description:
+      "An honest audit of how well you know this journaler: which parts of their profile are well covered and which are empty, open threads, life-story progress, what they return to often, what they mentioned once and never again, how often they log, and their mood spread. Call this whenever they ask what you know about them, where the gaps are, or how they are doing \u2014 never answer that from impression.",
+    expects_response: true,
+    response_timeout_secs: 15,
+    parameters: { type: "object", properties: {}, required: [] },
+  },
+  {
+    type: "client",
     name: "ask_agent",
     description:
       "Hand a question to a coding agent running on this machine — for anything outside the journal: the web, the filesystem, code, or what another agent has been doing. Returns immediately with a ticket, NOT an answer; say briefly that you're checking, then keep talking. The answer arrives on its own and you will be told. Never invent the answer while waiting.",

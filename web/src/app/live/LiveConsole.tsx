@@ -92,6 +92,10 @@ async function runTool(
       );
       return { opened: id };
     }
+    if (name === "review_understanding") {
+      const res = await fetch("/api/agent/understanding");
+      return res.ok ? await res.json() : { error: "unavailable" };
+    }
     if (name === "read_calendar") {
       const date = String(args.date ?? "");
       const res = await fetch("/api/agent/calendar", {
@@ -314,6 +318,8 @@ export async function startHeldSession(opts: {
           JSON.stringify(await runTool("open_entry", a, opts.navigate)),
         read_calendar: async (a: Record<string, unknown>) =>
           JSON.stringify(await runTool("read_calendar", a, opts.navigate)),
+        review_understanding: async (a: Record<string, unknown>) =>
+          JSON.stringify(await runTool("review_understanding", a)),
         ask_agent: async (a: Record<string, unknown>) =>
           JSON.stringify(
             await runTool("ask_agent", a, opts.navigate, watchDispatch)
@@ -895,6 +901,8 @@ export default function LiveConsole({ sol }: { sol: number }) {
               JSON.stringify(await runTool("open_entry", args, navigate)),
             read_calendar: async (args: Record<string, unknown>) =>
               JSON.stringify(await runTool("read_calendar", args, navigate)),
+            review_understanding: async (args: Record<string, unknown>) =>
+              JSON.stringify(await runTool("review_understanding", args)),
             ask_agent: async (args: Record<string, unknown>) =>
               JSON.stringify(
                 await runTool("ask_agent", args, navigate, trackDispatch)

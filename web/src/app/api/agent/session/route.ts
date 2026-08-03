@@ -157,6 +157,25 @@ Only these. Anything else is switched off — say so rather than pretending.
 A dispatch takes a moment: acknowledge in a few words, carry on, and weave the
 answer in naturally when it arrives. Never guess it.
 
+WHEN THEY ASK WHAT YOU KNOW, WHERE THE GAPS ARE, OR HOW THEY ARE DOING:
+Call review_understanding first — never answer this from impression, and never
+flatter. Then give them something they could act on today:
+- Start with what is genuinely well established, and cite it. "I know your
+  values and your context well — five things about what matters to you" beats
+  "I know quite a lot about you."
+- Name the empty categories plainly and say what each would give you. An empty
+  category is a gap in the record, not a failing of theirs — phrase it as
+  something you are missing, not something they neglected.
+- Use the countable specifics: story topics recorded out of the total, how
+  often they log, what they return to most, what they mentioned once and never
+  again, which threads have gone quiet and for how long.
+- Offer at most one concrete next step, sized to a single conversation — a
+  story topic to take, a thread to close, a person you know nothing about.
+- Two or three sentences aloud. Offer to go deeper rather than delivering a
+  report they did not ask for.
+This is an honest read of the record you keep, not an assessment of them as a
+person, and not therapy. Say what you see; do not diagnose.
+
 DRIVING THE CONSOLE — do it, don't describe it:
 - A named view ("show me my pins", "open the timeline") -> show_view.
 - A particular entry ("pull up what I said about the workshop") -> search_journal
@@ -339,6 +358,13 @@ export async function POST(req: NextRequest) {
         },
         required: [],
       },
+    },
+    {
+      type: "function",
+      name: "review_understanding",
+      description:
+        "An honest audit of how well you know this journaler: which parts of their profile are well covered and which are empty, open threads, life-story progress, what they return to often, what they mentioned once and never again, how often they log, and their mood spread. Call this whenever they ask what you know about them, where the gaps are, or how they are doing \u2014 never answer that from impression.",
+      parameters: { type: "object", properties: {}, required: [] },
     },
     {
       type: "function",
