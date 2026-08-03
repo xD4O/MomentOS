@@ -9,8 +9,9 @@ described rather than quoted, since git history is permanent. The unredacted
 copy stays off-repo.
 
 **Repo:** [xD4O/MomentOS](https://github.com/xD4O/MomentOS) — private, `main`,
-tag `v0.01`, 8 commits. Working tree clean at `a8598d9`.
-Since the rename commit: **38 files, +4388 / −67, 22 new**.
+tag `v0.01`, 19 commits — 9 inherited from the predecessor repo, 10 from this
+session. Working tree clean at `b6a9acc`.
+Since the rename commit: **40 files, +5018 / −67, 24 new**.
 The tree lives at `~/Desktop/memento` — the directory name is unchanged on
 purpose (§12).
 
@@ -151,7 +152,7 @@ Verified end to end, each through its own parser:
 
 | agent | invocation | answer at | measured |
 |---|---|---|---|
-| `claude_code` | `claude -p … --output-format json` | `.result` | "Paris." 3.7s, **$0.137 captured** |
+| `claude_code` | `claude -p … --output-format stream-json --verbose` | `result` event | "Paris." 3.7s, **$0.137 captured** |
 | `codex` | `codex exec … --json -s read-only --skip-git-repo-check` | last `agent_message` | "Rome." 4.1s |
 | `hermes` | `hermes -z …` | stdout | "Tokyo." 4.8s |
 
@@ -169,8 +170,39 @@ that object changed nothing — no error, no row count — and the PATCH still
 returned `ok: true`. It surfaced only because the next dispatch was refused.
 The update now rebuilds the whole object.
 
-**Console at `/agents`:** every dispatch live — agent, question, status,
-timing, cost where reported, full answer or error on expand.
+**Console at `/agents`:** every dispatch — agent, question, status, timing,
+cost where reported, full answer or error on expand.
+
+### Live output
+
+Output streams as the agent works rather than appearing at the end:
+
+```
+$ claude -p …
+I'll list the directory contents.
+▸ Bash(ls -la /home/cyrax/Desktop/memento)
+  ← total 156
+    -rw-rw-r--  1 cyrax cyrax  6307 Jul 12 22:57 AGENTS.md
+▸ Bash(head -40 README.md)
+  ← # MOMENTOS …
+```
+
+`subprocess.run` is gone — `capture_output=True` returns at exit and discards
+the progression, which is the whole point of a live view. `Popen` with a line
+reader keeps it; a watchdog still kills hung runs, since a stalled agent
+produces no lines to time out on. Events are batched before hitting the
+database: one `UPDATE` per line would rewrite the row hundreds of times per
+dispatch, and half a second of latency is invisible in a log you are watching.
+
+Claude Code needed `--output-format stream-json` (which requires `--verbose`);
+Codex already emitted JSONL progressively. **Hermes has no streaming mode**, so
+it still shows only its final answer — labelled, not faked.
+
+**A bug only testing would find.** The log endpoint returned the literal string
+`"1"` instead of the log. `substring(log from $1)` — parameters arrive as
+**text**, and `SUBSTRING(x FROM 'text')` is the SQL-standard *regex* form, so
+Postgres matched the pattern `1` and returned that. Needed `$1::int`. It would
+have presented as "streaming doesn't work" with nothing in the logs to say why.
 
 **All agents are off.** Enable in Settings → Agents. Off by default is the
 posture: an always-on mic reaching a coding agent is a privilege jump, since
@@ -297,7 +329,7 @@ be re-enabling vision.
 | CUDA CT2 wheel installed over the PyPI one | `memento/worker/.venv` |
 | `nvidia-cudnn-cu13` installed | `memento/worker/.venv` |
 | `entries_kind_check` widened for `text_log` | Postgres (applied) |
-| `agent_tasks`, `nudge_log` tables created | Postgres (applied) |
+| `agent_tasks`, `nudge_log` tables + `agent_tasks.log` column | Postgres (applied) |
 | `vision_enabled = false` | `users.settings` |
 | `@elevenlabs/client` added | `web/package.json` |
 | ElevenLabs agent re-provisioned twice, superseded agents deleted | your ElevenLabs account |
@@ -352,7 +384,10 @@ positive: `S3_ACCESS_KEY=memento` is the MinIO *identifier*, not a secret.
   `codex-reply`. Optimisation, not capability.
 - **MomentOS as an MCP server**, so agents can read and write the journal. This
   is the direction that makes it the substrate rather than one more client.
-- **Interactive terminals** — the console is a structured feed, not raw PTY.
+- **Interactive terminals.** Output now streams, but these are *dispatched*
+  runs — you can watch, not type. A real PTY layer (tmux + xterm.js) would add
+  interactivity, though there is nothing to type at while agents are
+  fire-and-forget.
 - **An `act` tier** for agents that may change things, behind a spoken
   confirmation. Deliberately unimplemented rather than present-and-disabled.
 - **Directory rename** to match the product.
@@ -364,7 +399,8 @@ provisioning with tools registered and overrides true; session mint carrying
 the journal prompt; voice preview returning real MP3; wake, command and
 passphrase matching against real synthesized speech; GPU transcription with
 embeddings in the same pass; agent dispatch through the queue for all three
-platforms; the console feed; every nudge gate refusing correctly; the prompt's
+platforms; the console feed and its live streaming (bytes climbing 0 → 113 →
+476 mid-run, with incremental reads resuming from an arbitrary offset); every nudge gate refusing correctly; the prompt's
 agent list tracking the enabled set both ways.
 
 **Not verified — needs one real spoken session.** Everything in the browser:
