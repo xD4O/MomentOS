@@ -9,9 +9,9 @@ described rather than quoted, since git history is permanent. The unredacted
 copy stays off-repo.
 
 **Repo:** [xD4O/MomentOS](https://github.com/xD4O/MomentOS) — private, `main`,
-tag `v0.01`, 35 commits — 9 inherited from the predecessor repo, 26 from this
-session. Working tree clean at `b182e07`.
-Since the rename commit: **46 files, +6449 / −71, 27 new**.
+tag `v0.01`, 37 commits — 9 inherited from the predecessor repo, 28 from this
+session. Working tree clean at `e9aaf3c`.
+Since the rename commit: **46 files, +6721 / −71, 27 new**.
 The tree lives at `~/Desktop/memento` — the directory name is unchanged on
 purpose (§15).
 
@@ -199,6 +199,9 @@ cost where reported, full answer or error on expand.
 | `create_pin` | a reminder or note |
 | `show_view` | route the console |
 | `log_conversation` | keep this conversation as an entry — off unless asked |
+| `list_pins` | reminders and notes, with ids |
+| `update_pin` | resolve, dismiss, reopen, reschedule or delete one |
+| `lock_console` | lock the console, or release the microphone |
 | `ask_agent` | anything outside the journal — the web, files, code, another agent |
 
 `search_journal` had computed `entry_id` internally from the start and thrown
@@ -215,8 +218,20 @@ cites it, names empty categories as something the *record* lacks rather than
 something you neglected, and offers at most one next step sized to a single
 conversation. An honest read of a record, not an assessment of a person.
 
+Pins could be created by voice from the start but never resolved, so the list
+only ever grew — by the time anyone noticed, three quarters of them were still
+open. `update_pin` keeps completing and deleting distinct, and the assistant is
+told to prefer *done* unless removal is clearly meant, and to say which it did,
+so a wrong call is catchable in the moment rather than discovered later as a
+missing reminder.
+
+`lock_console` is the first tool that **ends the conversation as a side
+effect**. The prompt says to confirm before calling it — but that is prompt
+discipline, not a hard gate, and is the place to look if it ever hangs up too
+readily.
+
 Note that adding any client tool means **re-provisioning** the ElevenLabs
-agent — they are fixed at provision time. That has now happened seven times;
+agent — they are fixed at provision time. That has now happened nine times;
 superseded agents are deleted each time.
 
 ### Live output
@@ -589,6 +604,9 @@ positive: `S3_ACCESS_KEY=memento` is the MinIO *identifier*, not a secret.
   problem.
 - **An `act` tier** for agents that may change things, behind a spoken
   confirmation. Deliberately unimplemented rather than present-and-disabled.
+- **Nothing stops the assistant hanging up early.** `lock_console` is the
+  first tool with an irreversible side effect on the conversation itself. The
+  prompt says confirm first; that is prompt discipline, not a gate.
 - **Directory rename** to match the product.
 
 ## 17. Verification status
@@ -611,7 +629,10 @@ confirmed aloud, which is where the whole of §9 came from.
 **Still unverified.** Spoken recording control end to end — the parked-command
 mount race and auto-commit on "stop entry". The proactive nudge handoff.
 Whether the `[relay]` marker keeps injected prompts out of the visible
-transcript on both paths. And the agent console under a live dispatch: its
+transcript on both paths. `lock_console` called mid-conversation — the local
+grammar half is tested, but the tool half crosses from the assistant into the
+controller and back, and only a live call exercises that. And the agent
+console under a live dispatch: its
 endpoint is demonstrably correct — a dispatch observed queued, running, then
 done with its answer inside twelve seconds — but the page itself has not been
 watched while one runs. Every §9 fix is verified as far as types, lint and a
@@ -624,6 +645,12 @@ failed request, no log line. A malformed header the browser silently refused;
 an answer delivered to a conversation with no turn to spend it on; a producer
 written without its consumer; a view name resolved against the wrong base.
 Types, lint and a green build cannot see any of it.
+
+Pin management is verified against the real list: a pin round-tripped
+`active → done → active` with the database confirming each transition. Both
+stopping phrasings were tested in each direction — "lock the page" and "turn
+off the voice agent" fire; "lock the door" and "turn off the lights" do not,
+which is the half that matters.
 
 Settings persistence is verified per control — set, reload, still there —
 across both repaired panels.
@@ -644,11 +671,11 @@ pass and has been restored to `open`.
 | services | `memento-web`, `memento-worker` active |
 | web | `http://localhost:8742` (use localhost — `getUserMedia` needs a secure context) |
 | worker | wake ASR on `:8745`, both whisper models on GPU |
-| voice provider | ElevenLabs; agent carries all eight tools, `turn_timeout` 45s |
+| voice provider | ElevenLabs; agent carries all eleven tools, `turn_timeout` 45s |
 | always-on | enabled, phrase set; the readout now sits in the header strip |
 | agents | Claude Code and Hermes enabled |
 | conversation logging | **off** — ask for it per conversation |
-| stopping | say **disarm** (or press stop) — no name needed |
+| stopping | say **disarm**, or **"lock the page"** — no name needed either way |
 | proactive nudges | **off** |
 | vision | **off** |
 
@@ -658,6 +685,8 @@ still switched off; there were overdue reminders in the journal when this was
 written, so it will have something to say the moment it is on.
 
 Phrasing worth remembering: **"Memento, <command>"** is matched locally and
-works while armed — begin, stop, cancel, lock. Everything conversational —
+works while armed — begin, stop, cancel, lock. Disarming and locking also work
+unaddressed, and mid-conversation they arrive as a tool call instead, because a
+call suspends local matching. Everything conversational —
 "open the timeline", "what did I log Tuesday", "what's the weather" — needs the
 call open first.
