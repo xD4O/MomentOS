@@ -1261,7 +1261,8 @@ SUMMARY_CHECK_S = float(os.environ.get("SUMMARY_CHECK_S", "300"))
 # The registry mirrors web/src/lib/agents.ts. Argv is a list, never a shell
 # string, so a spoken question cannot become a command.
 AGENT_ARGV = {
-    "claude_code": ["claude", "-p", "{prompt}", "--output-format", "json"],
+    "claude_code": ["claude", "-p", "{prompt}",
+                    "--output-format", "stream-json", "--verbose"],
     "codex": ["codex", "exec", "{prompt}", "--json",
               "-s", "read-only", "--skip-git-repo-check"],
     "hermes": ["hermes", "-z", "{prompt}"],
@@ -1271,35 +1272,143 @@ AGENT_PARSE = {"claude_code": "claude_json", "codex": "codex_jsonl",
 AGENT_TIMEOUT_S = int(os.environ.get("AGENT_TIMEOUT_S", "300"))
 
 
-def _parse_agent_output(mode: str, out: str) -> tuple[str, float | None, str | None]:
-    """-> (answer, cost_usd, thread_id). Best-effort: a parse failure returns
-    the raw output rather than losing an answer that did arrive."""
-    if mode == "claude_json":
+def _render_claude(ev: dict) -> tuple[list[str], str | None, float | None, str | None]:
+    """A stream-json event -> display lines, and the final answer when it lands."""
+    lines: list[str] = []
+    t = ev.get("type")
+    if t == "assistant":
+        for c in ev.get("message", {}).get("content", []):
+            if c.get("type") == "text" and c.get("text", "").strip():
+                lines.append(c["text"].strip())
+            elif c.get("type") == "tool_use":
+                arg = ev and c.get("input") or {}
+                brief = (arg.get("command") or arg.get("file_path")
+                         or arg.get("pattern") or arg.get("prompt") or "")
+                lines.append(f"▸ {c.get('name')}({str(brief)[:90]})")
+    elif t == "user":
+        for c in ev.get("message", {}).get("content", []):
+            if c.get("type") == "tool_result":
+                body = c.get("content")
+                if isinstance(body, list):
+                    body = " ".join(b.get("text", "") for b in body if isinstance(b, dict))
+                lines.append(f"  ← {str(body or '').strip()[:180]}")
+    elif t == "result":
+        return lines, str(ev.get("result") or "").strip(), ev.get("total_cost_usd"), \
+               ev.get("session_id")
+    return lines, None, None, None
+
+
+def _render_codex(ev: dict) -> tuple[list[str], str | None, float | None, str | None]:
+    lines: list[str] = []
+    t = ev.get("type")
+    if t == "thread.started":
+        return [f"▸ thread {ev.get('thread_id','')}"], None, None, ev.get("thread_id")
+    item = ev.get("item") or {}
+    if t == "item.completed":
+        kind = item.get("type")
+        if kind == "agent_message":
+            text = (item.get("text") or "").strip()
+            # the last agent_message is the answer, but show each as it lands
+            return [text] if text else [], text or None, None, None
+        brief = item.get("command") or item.get("title") or kind or ""
+        lines.append(f"▸ {str(brief)[:110]}")
+    elif t == "turn.completed":
+        u = ev.get("usage") or {}
+        lines.append(f"  ← {u.get('input_tokens', 0)} in / {u.get('output_tokens', 0)} out")
+    return lines, None, None, None
+
+
+class _LogBuffer:
+    """Batches appends. One UPDATE per line would rewrite the row hundreds of
+    times for a single dispatch; half a second of latency is imperceptible in a
+    log you are watching scroll."""
+
+    FLUSH_S = 0.5
+    FLUSH_LINES = 25
+
+    def __init__(self, conn, task_id):
+        self.conn, self.task_id = conn, task_id
+        self.buf: list[str] = []
+        self.last = time.monotonic()
+
+    def add(self, line: str):
+        self.buf.append(line[:2000])
+        if (len(self.buf) >= self.FLUSH_LINES
+                or time.monotonic() - self.last > self.FLUSH_S):
+            self.flush()
+
+    def flush(self):
+        if not self.buf:
+            return
+        chunk = "\n".join(self.buf) + "\n"
+        self.buf.clear()
+        self.last = time.monotonic()
         try:
-            d = json.loads(out)
-            if d.get("is_error"):
-                raise RuntimeError(str(d.get("result") or "agent reported an error"))
-            return (str(d.get("result") or "").strip(),
-                    d.get("total_cost_usd"), d.get("session_id"))
-        except json.JSONDecodeError:
-            return out.strip(), None, None
-    if mode == "codex_jsonl":
-        answer, thread = "", None
-        for line in out.splitlines():
-            line = line.strip()
-            if not line.startswith("{"):
+            self.conn.execute(
+                "UPDATE agent_tasks SET log = left(log || %s, 200000) WHERE id = %s",
+                (chunk, self.task_id))
+            self.conn.commit()
+        except Exception:  # noqa: BLE001 — a dropped log line must not kill the run
+            self.conn.rollback()
+
+
+def _stream_agent(argv, cwd, mode, buf, timeout_s):
+    """Run the agent, streaming its output into `buf` as it works.
+
+    Popen rather than run(): capture_output blocks until exit and discards the
+    progression, which is the whole point of a live view. A watchdog kills the
+    process on timeout, since a hung agent produces no lines to time out on.
+    """
+    import threading  # noqa: PLC0415
+
+    proc = subprocess.Popen(
+        argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        stdin=subprocess.DEVNULL, text=True, bufsize=1, cwd=cwd)
+    killed = threading.Event()
+
+    def _kill():
+        killed.set()
+        proc.kill()
+
+    watchdog = threading.Timer(timeout_s, _kill)
+    watchdog.start()
+
+    answer, cost, thread = "", None, None
+    try:
+        for raw in proc.stdout:  # type: ignore[union-attr]
+            line = raw.rstrip("\n")
+            if not line.strip():
+                continue
+            if mode == "text" or not line.lstrip().startswith("{"):
+                buf.add(line)
+                if mode == "text":
+                    answer = (answer + "\n" + line).strip()
                 continue
             try:
                 ev = json.loads(line)
             except json.JSONDecodeError:
+                buf.add(line)
                 continue
-            if ev.get("type") == "thread.started":
-                thread = ev.get("thread_id")
-            item = ev.get("item") or {}
-            if item.get("type") == "agent_message" and item.get("text"):
-                answer = item["text"]          # last message wins
-        return answer.strip(), None, thread
-    return out.strip(), None, None
+            render = _render_claude if mode == "claude_json" else _render_codex
+            lines, ans, c, th = render(ev)
+            for l in lines:
+                buf.add(l)
+            if ans:
+                answer = ans
+            if c is not None:
+                cost = c
+            if th:
+                thread = th
+    finally:
+        watchdog.cancel()
+        proc.wait()
+        buf.flush()
+
+    if killed.is_set():
+        raise subprocess.TimeoutExpired(argv, timeout_s)
+    if proc.returncode != 0:
+        raise RuntimeError(f"exit {proc.returncode} — see the log for detail")
+    return answer.strip(), cost, thread
 
 
 def claim_agent_task(conn):
@@ -1322,18 +1431,13 @@ def run_agent_task(conn, task_id, agent, prompt):
     if not argv_tpl:
         raise RuntimeError(f"unknown agent {agent!r}")
     argv = [prompt if a == "{prompt}" else a for a in argv_tpl]
+    cwd = str(Path(__file__).resolve().parent.parent)
+    buf = _LogBuffer(conn, task_id)
+    buf.add(f"$ {' '.join(argv[:2])} …")
     t0 = time.monotonic()
-    # stdin is closed deliberately: codex exec blocks waiting on it otherwise
-    proc = subprocess.run(
-        argv, capture_output=True, text=True, timeout=AGENT_TIMEOUT_S,
-        stdin=subprocess.DEVNULL, cwd=str(Path(__file__).resolve().parent.parent),
-    )
+    answer, cost, thread = _stream_agent(
+        argv, cwd, AGENT_PARSE.get(agent, "text"), buf, AGENT_TIMEOUT_S)
     ms = int((time.monotonic() - t0) * 1000)
-    if proc.returncode != 0:
-        detail = (proc.stderr or proc.stdout or "").strip()[:1500]
-        raise RuntimeError(f"exit {proc.returncode}: {detail}")
-    answer, cost, thread = _parse_agent_output(
-        AGENT_PARSE.get(agent, "text"), proc.stdout)
     if not answer:
         raise RuntimeError("agent returned nothing")
     conn.execute(

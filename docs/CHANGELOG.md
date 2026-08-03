@@ -78,6 +78,10 @@ back when it lands.
   loop cannot spend without bound.
 - An agent console lists every dispatch live: which agent, the question, timing,
   cost where the platform reports it, and the full answer or error.
+- Output streams as the agent works rather than appearing at the end — text,
+  tool calls and their results, scrolling in a terminal-style pane. Available
+  for the platforms that emit progressively; the rest show their final answer,
+  labelled as such.
 
 **Voice navigation and recording control.** Spoken commands drive capture, not
 just routing: beginning an entry opens the capture view and starts the

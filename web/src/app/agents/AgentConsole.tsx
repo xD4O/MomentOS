@@ -27,10 +27,39 @@ function clock(iso: string) {
   return new Date(iso).toTimeString().slice(0, 8);
 }
 
+/** Terminal-style output, pinned to the tail while the run is still going. */
+function LogPane({ text, following }: { text: string; following: boolean }) {
+  const ref = useRef<HTMLPreElement>(null);
+  useEffect(() => {
+    if (following && ref.current) ref.current.scrollTop = ref.current.scrollHeight;
+  }, [text, following]);
+  return (
+    <pre
+      ref={ref}
+      className="px-2 py-2"
+      style={{
+        whiteSpace: "pre-wrap",
+        wordBreak: "break-word",
+        color: "var(--text)",
+        background: "var(--panel-2)",
+        border: "1px solid var(--line-dim)",
+        maxHeight: "22rem",
+        overflowY: "auto",
+        lineHeight: 1.5,
+      }}
+    >
+      {text}
+      {following && <span className="pulse"> ▍</span>}
+    </pre>
+  );
+}
+
 export default function AgentConsole() {
   const [agents, setAgents] = useState<Agent[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [open, setOpen] = useState<Set<string>>(new Set());
+  const [logs, setLogs] = useState<Record<string, string>>({});
+  const offsets = useRef<Record<string, number>>({});
   const [live, setLive] = useState(true);
   const scrollRef = useRef<HTMLDivElement>(null);
 
@@ -56,6 +85,40 @@ export default function AgentConsole() {
       clearInterval(iv);
     };
   }, [live]);
+
+  /**
+   * Tail the output of anything running, plus anything you have expanded.
+   * Offsets are per task, so reopening a finished run shows its whole log
+   * without re-fetching what is already on screen.
+   */
+  useEffect(() => {
+    const watch = tasks
+      .filter((t) => t.status === "running" || open.has(t.id))
+      .map((t) => t.id);
+    if (watch.length === 0) return;
+    let stop = false;
+    const tick = async () => {
+      for (const id of watch) {
+        try {
+          const at = offsets.current[id] ?? 0;
+          const r = await fetch(`/api/agents/tasks/${id}/log?offset=${at}`);
+          if (!r.ok || stop) continue;
+          const d = await r.json();
+          if (!d.chunk) continue;
+          offsets.current[id] = d.offset;
+          setLogs((prev) => ({ ...prev, [id]: (prev[id] ?? "") + d.chunk }));
+        } catch {
+          /* transient */
+        }
+      }
+    };
+    void tick();
+    const iv = setInterval(tick, 700);
+    return () => {
+      stop = true;
+      clearInterval(iv);
+    };
+  }, [tasks, open]);
 
   const inFlight = tasks.filter(
     (t) => t.status === "queued" || t.status === "running"
@@ -112,7 +175,9 @@ export default function AgentConsole() {
           )}
           {tasks.map((t) => {
             const body = t.status === "error" ? t.error : t.result;
+            const liveLog = logs[t.id];
             const isOpen = open.has(t.id);
+            const expandable = !!(body || liveLog || t.status === "running");
             return (
               <div
                 key={t.id}
@@ -122,7 +187,7 @@ export default function AgentConsole() {
                 <button
                   onClick={() => toggle(t.id)}
                   className="flex w-full flex-wrap items-baseline gap-3 text-left"
-                  style={{ cursor: body ? "pointer" : "default", background: "none" }}
+                  style={{ cursor: expandable ? "pointer" : "default", background: "none" }}
                 >
                   <span style={{ color: "var(--dim)" }}>{clock(t.created_at)}</span>
                   <span style={{ color: "var(--text-bright)", minWidth: "7em" }}>
@@ -153,23 +218,31 @@ export default function AgentConsole() {
                       ${t.cost_usd.toFixed(3)}
                     </span>
                   )}
-                  {body && (
+                  {expandable && (
                     <span style={{ color: "var(--dim)" }}>{isOpen ? "▾" : "▸"}</span>
                   )}
                 </button>
-                {isOpen && body && (
-                  <pre
-                    className="mt-2 px-1 pb-1"
-                    style={{
-                      whiteSpace: "pre-wrap",
-                      wordBreak: "break-word",
-                      color: t.status === "error" ? "var(--crit)" : "var(--text)",
-                      maxHeight: "22rem",
-                      overflowY: "auto",
-                    }}
-                  >
-                    {body}
-                  </pre>
+                {isOpen && (liveLog || body) && (
+                  <div className="mt-2">
+                    {liveLog && (
+                      <LogPane text={liveLog} following={t.status === "running"} />
+                    )}
+                    {body && (
+                      <pre
+                        className="mt-2 px-1 pb-1"
+                        style={{
+                          whiteSpace: "pre-wrap",
+                          wordBreak: "break-word",
+                          color:
+                            t.status === "error" ? "var(--crit)" : "var(--amber)",
+                          maxHeight: "16rem",
+                          overflowY: "auto",
+                        }}
+                      >
+                        {body}
+                      </pre>
+                    )}
+                  </div>
                 )}
               </div>
             );

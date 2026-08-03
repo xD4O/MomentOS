@@ -254,6 +254,12 @@ CREATE INDEX IF NOT EXISTS agent_tasks_queued
 CREATE INDEX IF NOT EXISTS agent_tasks_recent
   ON agent_tasks (user_id, created_at DESC);
 
+-- Live dispatch output. Appended by the worker as the agent works, so the
+-- console can show the run rather than only its verdict. A single growing
+-- column rather than a row per line: the client asks for everything past an
+-- offset, and one task's log is never read without the rest of it.
+ALTER TABLE agent_tasks ADD COLUMN IF NOT EXISTS log text NOT NULL DEFAULT '';
+
 -- Typed entries: journaling when a camera or a quiet room isn't available.
 -- They carry no media, so the worker's media_uri IS NULL branch already
 -- indexes them without transcription.
