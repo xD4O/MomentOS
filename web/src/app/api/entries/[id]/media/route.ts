@@ -42,6 +42,21 @@ export async function PUT(req: NextRequest, ctx: Ctx) {
   return NextResponse.json({ ok: true });
 }
 
+/**
+ * A Content-Type a <video> will actually accept.
+ *
+ * MediaRecorder reports its type as e.g. `video/mp4;codecs=avc1,opus`. Served
+ * verbatim that is a malformed header — the unquoted comma reads as a list of
+ * two media types — and browsers respond by refusing to decode the stream at
+ * all. The container alone is enough; the element sniffs the codecs itself.
+ */
+function playableMime(stored: string | null): string {
+  const raw = (stored ?? "").trim();
+  if (!raw) return "application/octet-stream";
+  const base = raw.split(";")[0].trim().toLowerCase();
+  return base || "application/octet-stream";
+}
+
 export async function GET(req: NextRequest, ctx: Ctx) {
   const { id } = await ctx.params;
   const { rows } = await db.query(
@@ -55,7 +70,7 @@ export async function GET(req: NextRequest, ctx: Ctx) {
     return NextResponse.json({ error: "no media" }, { status: 404 });
 
   const stat = await s3.statObject(BUCKET, media.media_uri);
-  const mime = media.media_mime ?? "application/octet-stream";
+  const mime = playableMime(media.media_mime);
   const range = req.headers.get("range");
 
   if (range) {

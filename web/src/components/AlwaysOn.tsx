@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { emitVoiceCommand } from "@/lib/voiceBus";
+import { emitVoiceCommand, viewPath } from "@/lib/voiceBus";
 import {
   closeHeldSession,
   endHeldSession,
@@ -232,8 +232,13 @@ export default function AlwaysOn() {
           // Start where you are. Being dragged to the live view to hold a
           // conversation was never the point of hands-free.
           const r = await startHeldSession({
-            navigate: (path, raw) => {
-              router.push(raw ? path : path);
+            navigate: (target, raw) => {
+              // A named view has to be resolved to a path. Pushing the bare
+              // name navigates *relative* to wherever you are — from an entry
+              // page "timeline" became /entry/timeline.
+              const path = raw ? target : viewPath(target);
+              if (!path) return false;
+              router.push(path);
               return true;
             },
             utterance: d.utterance ?? "",
@@ -491,7 +496,7 @@ export default function AlwaysOn() {
       {stage === "engaged" && halo && (
         <div className="voice-halo" data-halo={halo} aria-hidden />
       )}
-    <div className="alwayson-pill" role="status" aria-live="polite">
+    <span className="alwayson-pill" role="status" aria-live="polite">
       <span className="beacon" style={{ background: TONE[stage] }} aria-hidden />
       <span className="label" style={{ color: TONE[stage] }}>
         {stage === "off" && "always-on ready"}
@@ -520,7 +525,7 @@ export default function AlwaysOn() {
           {error}
         </span>
       )}
-    </div>
+    </span>
     </>
   );
 }

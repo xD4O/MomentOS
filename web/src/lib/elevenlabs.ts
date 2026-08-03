@@ -370,6 +370,14 @@ export async function provisionAgent(
           ...(voiceId ? { voice_id: voiceId } : {}),
           model_id: model,
         },
+        // The default 7s turn timeout makes the assistant ask "are you still
+        // there?" every few seconds of quiet — unbearable while a dispatched
+        // agent is thinking for half a minute, and wrong for a journal, where
+        // a long pause is usually someone deciding what to say.
+        turn: {
+          turn_timeout: 45,
+          soft_timeout_config: { timeout_seconds: -1 },
+        },
       },
       // NB: the key is `overrides.conversation_config_override`, not
       // `client_overrides`. The wrong key is accepted with a 200 and then

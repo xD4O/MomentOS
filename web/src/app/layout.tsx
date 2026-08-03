@@ -238,6 +238,7 @@ export default async function RootLayout({
             <span className="label" style={{ color: "var(--ice-deep)" }}>
               Link nominal
             </span>
+            <AlwaysOn />
             {c.pending > 0 && <span className="chip cyan">{c.pending} indexing</span>}
             {c.capsules > 0 && <span className="chip dim">{c.capsules} in transit</span>}
           </span>
@@ -248,8 +249,6 @@ export default async function RootLayout({
           <div className="stage">{children}</div>
         </div>
 
-        {/* In the layout so voice-driven navigation never remounts the mic */}
-        <AlwaysOn />
 
         <footer className="ticker" aria-hidden="true">
           <span>

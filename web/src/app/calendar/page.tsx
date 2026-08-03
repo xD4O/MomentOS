@@ -96,6 +96,23 @@ export default function CalendarPage() {
     }
   }, []);
 
+  /**
+   * ?day=YYYY-MM-DD opens that day directly.
+   *
+   * Asking about a date should land you on it as though you had clicked it —
+   * being told about a day while looking at a blank month is the wrong half of
+   * the answer.
+   */
+  useEffect(() => {
+    const want = new URLSearchParams(window.location.search).get("day");
+    if (!want || !/^\d{4}-\d{2}-\d{2}$/.test(want)) return;
+    const d = new Date(want + "T00:00:00");
+    if (Number.isNaN(d.valueOf())) return;
+    setYear(d.getFullYear());
+    setMonth(d.getMonth());
+    void openDay(want);
+  }, [openDay]);
+
   const nav = (delta: number) => {
     const d = new Date(year, month + delta, 1);
     setYear(d.getFullYear());

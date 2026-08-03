@@ -93,12 +93,18 @@ async function runTool(
       return { opened: id };
     }
     if (name === "read_calendar") {
+      const date = String(args.date ?? "");
       const res = await fetch("/api/agent/calendar", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ date: args.date ?? null }),
       });
-      return res.ok ? await res.json() : { error: "calendar unavailable" };
+      if (!res.ok) return { error: "calendar unavailable" };
+      const data = await res.json();
+      // Show the day as well as describe it — hearing about a date while
+      // looking at something else is half an answer.
+      if (/^\d{4}-\d{2}-\d{2}$/.test(date)) nav?.(`/calendar?day=${date}`, true);
+      return data;
     }
     if (name === "create_pin") {
       const res = await fetch("/api/pins", {
@@ -172,6 +178,9 @@ export function isSessionLive() {
 /** Real teardown. The only thing that ends a call. */
 export function closeHeldSession() {
   if (!held) return;
+  if (dispatchPoll) clearInterval(dispatchPoll);
+  dispatchPoll = null;
+  pendingDispatch.clear();
   const h = held;
   releaseHeld();
   h.conv?.endSession().catch(() => {});
@@ -188,6 +197,50 @@ export function closeHeldSession() {
     h.audio.srcObject = null;
   }
   h.audioCtx?.close().catch(() => {});
+}
+
+/**
+ * Dispatches waiting on an answer, for calls with no page attached.
+ *
+ * The page had this loop; a headless call did not, so asking Hermes something
+ * dispatched fine, completed fine, and was never spoken — the answer arrived
+ * with nobody listening for it.
+ */
+const pendingDispatch = new Map<string, string>();
+let dispatchPoll: ReturnType<typeof setInterval> | null = null;
+
+function watchDispatch(taskId: string, label: string) {
+  pendingDispatch.set(taskId, label);
+  if (dispatchPoll) return;
+  dispatchPoll = setInterval(async () => {
+    if (!held || pendingDispatch.size === 0) {
+      if (dispatchPoll) clearInterval(dispatchPoll);
+      dispatchPoll = null;
+      pendingDispatch.clear();
+      return;
+    }
+    for (const [id, name] of [...pendingDispatch]) {
+      try {
+        const res = await fetch(`/api/agents/tasks/${id}`);
+        if (!res.ok) continue;
+        const t = await res.json();
+        if (t.status !== "done" && t.status !== "error") continue;
+        pendingDispatch.delete(id);
+        held?.conv?.sendContextualUpdate(
+          t.status === "done"
+            ? `${name} answered the question you dispatched: ${t.result}\n\nRelay this to the journaler now, in your own words, briefly.`
+            : `${name} could not answer: ${t.error ?? "unknown error"}. Say so plainly and do not invent an answer.`
+        );
+        held?.turns.push({
+          speaker: "agent",
+          text: `[${name}] ${String(t.result ?? t.error ?? "").slice(0, 300)}`,
+          t: Math.max(0, (now() - (held?.startedAt ?? now())) / 1000),
+        });
+      } catch {
+        /* transient — retried next tick */
+      }
+    }
+  }, 2000);
 }
 
 /** Live levels, for anything that wants to visualise the call. */
@@ -262,7 +315,9 @@ export async function startHeldSession(opts: {
         read_calendar: async (a: Record<string, unknown>) =>
           JSON.stringify(await runTool("read_calendar", a, opts.navigate)),
         ask_agent: async (a: Record<string, unknown>) =>
-          JSON.stringify(await runTool("ask_agent", a, opts.navigate)),
+          JSON.stringify(
+            await runTool("ask_agent", a, opts.navigate, watchDispatch)
+          ),
       },
       onMessage: ({ message, role }) => {
         if (!message?.trim()) return;

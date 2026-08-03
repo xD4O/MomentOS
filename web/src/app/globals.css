@@ -1390,22 +1390,16 @@ html[data-pulse="smooth"] {
   --breathe-ease: cubic-bezier(0.37, 0, 0.63, 1);
 }
 
-/* Always-on status pill — fixed above the ticker so it stays visible on every
-   view, including the ones voice commands navigate to. */
+/* Always-on status — lives in the header strip beside the link readout, so
+   the microphone's state sits with every other piece of system status rather
+   than floating over the page. */
 .alwayson-pill {
-  position: fixed;
-  right: 1rem;
-  bottom: 3rem;
-  z-index: 60;
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 0.6rem;
-  padding: 0.5rem 0.85rem;
-  background: color-mix(in srgb, var(--panel-2) 92%, transparent);
-  border: 1px solid var(--line-dim);
-  border-radius: 2px;
-  backdrop-filter: blur(6px);
-  box-shadow: var(--glow-mid);
+  gap: 0.5rem;
+  padding-left: 0.75rem;
+  margin-left: 0.25rem;
+  border-left: 1px solid var(--line-dim);
 }
 .alwayson-pill .beacon {
   width: 7px;
@@ -1414,8 +1408,9 @@ html[data-pulse="smooth"] {
   flex: none;
   animation: var(--breathe-name, breathe) 2.4s var(--breathe-ease, ease-in-out) infinite;
 }
-@media (max-width: 640px) {
-  .alwayson-pill { left: 1rem; right: 1rem; bottom: 3.5rem; }
+.alwayson-pill .chip { padding: .2em .6em; }
+@media (max-width: 900px) {
+  .alwayson-pill .label:not(:first-of-type) { display: none; }
 }
 
 /* Voice halo — the page edges glow while a call is live, so an open
