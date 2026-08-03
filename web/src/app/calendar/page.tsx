@@ -104,16 +104,27 @@ export default function CalendarPage() {
    * the answer.
    */
   useEffect(() => {
-    const want = new URLSearchParams(window.location.search).get("day");
+    const q = new URLSearchParams(window.location.search);
+    const wantMonth = q.get("month");
+    // ?month=YYYY-MM turns the page without selecting anything, which is what
+    // "show me September" means — there is no day in that request
+    if (wantMonth && /^\d{4}-\d{2}$/.test(wantMonth)) {
+      const m = new Date(wantMonth + "-01T00:00:00");
+      if (!Number.isNaN(m.valueOf())) {
+        /* eslint-disable react-hooks/set-state-in-effect */
+        setYear(m.getFullYear());
+        setMonth(m.getMonth());
+        /* eslint-enable react-hooks/set-state-in-effect */
+      }
+    }
+    const want = q.get("day");
     if (!want || !/^\d{4}-\d{2}-\d{2}$/.test(want)) return;
     const d = new Date(want + "T00:00:00");
     if (Number.isNaN(d.valueOf())) return;
     // Reading the requested day out of the URL — an external value this
     // component cannot derive, only adopt.
-    /* eslint-disable react-hooks/set-state-in-effect */
     setYear(d.getFullYear());
     setMonth(d.getMonth());
-    /* eslint-enable react-hooks/set-state-in-effect */
     void openDay(want);
   }, [openDay]);
 

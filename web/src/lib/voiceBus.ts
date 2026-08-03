@@ -90,6 +90,33 @@ export const VIEWS = {
 
 export type ViewName = keyof typeof VIEWS;
 
+/**
+ * What people actually say for a view.
+ *
+ * "agents" collides with the assistant itself — asked for the agents view it
+ * would open the live one, reasoning that agents are what you talk to. The
+ * aliases settle it, and cover the names the rail uses rather than the route.
+ */
+const ALIASES: Record<string, string> = {
+  "agent console": "agents",
+  "agent view": "agents",
+  console: "agents",
+  dispatches: "agents",
+  analysis: "agents",
+  home: "timeline",
+  entries: "timeline",
+  log: "timeline",
+  journal: "timeline",
+  telemetry: "stats",
+  compose: "write",
+  writing: "write",
+  reminders: "pins",
+  conversation: "live",
+  "live session": "live",
+};
+
 export function viewPath(name: string): string | null {
-  return (VIEWS as Record<string, string>)[name] ?? null;
+  const key = String(name ?? "").trim().toLowerCase().replace(/^the /, "");
+  const resolved = ALIASES[key] ?? key;
+  return (VIEWS as Record<string, string>)[resolved] ?? null;
 }

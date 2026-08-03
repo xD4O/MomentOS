@@ -26,8 +26,10 @@ type ElevenConversation = {
   endSession: () => Promise<void>;
   getInputVolume: () => number;
   getOutputVolume: () => number;
-  /** injects text as conversation context without a user turn */
+  /** adds context silently — does NOT prompt a reply */
   sendContextualUpdate: (text: string) => void;
+  /** prompts a reply, which is the only way to make the agent speak unbidden */
+  sendUserMessage: (text: string) => void;
 };
 
 /** Wall clock, behind a call the React compiler won't read as render-impure. */
@@ -92,6 +94,13 @@ async function runTool(
       );
       return { opened: id };
     }
+    if (name === "log_conversation") {
+      const on = args.keep !== false;
+      keepConversation(on);
+      return on
+        ? { logging: true, note: "This conversation will be saved as an entry when it ends." }
+        : { logging: false, note: "This conversation will not be saved." };
+    }
     if (name === "review_understanding") {
       const res = await fetch("/api/agent/understanding");
       return res.ok ? await res.json() : { error: "unavailable" };
@@ -105,9 +114,13 @@ async function runTool(
       });
       if (!res.ok) return { error: "calendar unavailable" };
       const data = await res.json();
-      // Show the day as well as describe it — hearing about a date while
-      // looking at something else is half an answer.
-      if (/^\d{4}-\d{2}-\d{2}$/.test(date)) nav?.(`/calendar?day=${date}`, true);
+      // Show it as well as describe it — hearing about a date while looking at
+      // something else is half an answer. A day selects; a month just turns
+      // the page, because "show me September" names no day.
+      const month = String(args.month ?? "");
+      if (/^\d{4}-\d{2}-\d{2}$/.test(date))
+        nav?.(`/calendar?day=${date}&month=${date.slice(0, 7)}`, true);
+      else if (/^\d{4}-\d{2}$/.test(month)) nav?.(`/calendar?month=${month}`, true);
       return data;
     }
     if (name === "create_pin") {
@@ -210,6 +223,13 @@ export function closeHeldSession() {
  * dispatched fine, completed fine, and was never spoken — the answer arrived
  * with nobody listening for it.
  */
+/**
+ * Marks a message we injected rather than one that was spoken. Prompting the
+ * assistant requires a user message, and a relayed answer should not end up in
+ * the transcript looking like the journaler said it.
+ */
+const RELAY = "[relay]";
+
 const pendingDispatch = new Map<string, string>();
 let dispatchPoll: ReturnType<typeof setInterval> | null = null;
 
@@ -230,16 +250,14 @@ function watchDispatch(taskId: string, label: string) {
         const t = await res.json();
         if (t.status !== "done" && t.status !== "error") continue;
         pendingDispatch.delete(id);
-        held?.conv?.sendContextualUpdate(
+        // A contextual update only *adds* context — it never prompts a reply,
+        // which is why the answer used to sit there until you asked for it.
+        // A user message does prompt one, so the answer speaks itself.
+        held?.conv?.sendUserMessage(
           t.status === "done"
-            ? `${name} answered the question you dispatched: ${t.result}\n\nRelay this to the journaler now, in your own words, briefly.`
-            : `${name} could not answer: ${t.error ?? "unknown error"}. Say so plainly and do not invent an answer.`
+            ? `${RELAY} ${name} answered: ${t.result}\n\nTell me this now, in your own words, briefly.`
+            : `${RELAY} ${name} could not answer: ${t.error ?? "unknown error"}. Say so plainly; do not invent an answer.`
         );
-        held?.turns.push({
-          speaker: "agent",
-          text: `[${name}] ${String(t.result ?? t.error ?? "").slice(0, 300)}`,
-          t: Math.max(0, (now() - (held?.startedAt ?? now())) / 1000),
-        });
       } catch {
         /* transient — retried next tick */
       }
@@ -320,6 +338,8 @@ export async function startHeldSession(opts: {
           JSON.stringify(await runTool("read_calendar", a, opts.navigate)),
         review_understanding: async (a: Record<string, unknown>) =>
           JSON.stringify(await runTool("review_understanding", a)),
+        log_conversation: async (a: Record<string, unknown>) =>
+          JSON.stringify(await runTool("log_conversation", a)),
         ask_agent: async (a: Record<string, unknown>) =>
           JSON.stringify(
             await runTool("ask_agent", a, opts.navigate, watchDispatch)
@@ -327,6 +347,7 @@ export async function startHeldSession(opts: {
       },
       onMessage: ({ message, role }) => {
         if (!message?.trim()) return;
+        if (message.startsWith(RELAY)) return; // our own prompt, not a turn
         const t = {
           speaker: role === "user" ? ("user" as const) : ("agent" as const),
           text: message.trim(),
@@ -372,18 +393,33 @@ export async function startHeldSession(opts: {
 }
 
 /**
- * End a call and land the transcript as an entry.
+ * Whether this conversation should become a journal entry.
  *
- * A conversation that vanishes because you walked away is a lost journal
- * entry, which is the one thing this application exists not to do.
+ * Off unless asked. Talking to the assistant is not the same as journaling —
+ * transcribing every passing question into the archive buries the entries that
+ * were actually meant, and nobody asked for a record of "what's the weather".
+ */
+let keepAsEntry = false;
+
+export function keepConversation(on: boolean) {
+  keepAsEntry = on;
+}
+export function isKeepingConversation() {
+  return keepAsEntry;
+}
+
+/**
+ * End a call, and land the transcript only if it was meant to be kept.
  */
 export async function endHeldSession(): Promise<string | null> {
   const h = held;
   if (!h) return null;
   const turns = [...h.turns];
   const startedAt = h.startedAt;
+  const keep = keepAsEntry;
+  keepAsEntry = false;
   closeHeldSession();
-  if (turns.length === 0) return null;
+  if (!keep || turns.length === 0) return null;
   try {
     const res = await fetch("/api/sessions", {
       method: "POST",
@@ -903,6 +939,8 @@ export default function LiveConsole({ sol }: { sol: number }) {
               JSON.stringify(await runTool("read_calendar", args, navigate)),
             review_understanding: async (args: Record<string, unknown>) =>
               JSON.stringify(await runTool("review_understanding", args)),
+            log_conversation: async (args: Record<string, unknown>) =>
+              JSON.stringify(await runTool("log_conversation", args)),
             ask_agent: async (args: Record<string, unknown>) =>
               JSON.stringify(
                 await runTool("ask_agent", args, navigate, trackDispatch)

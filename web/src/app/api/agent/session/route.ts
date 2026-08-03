@@ -152,6 +152,11 @@ ${pinLines || "- none"}
 When the journaler says "remind me", "pin that", "note that down", or gives a
 task with a date, call create_pin immediately — do not just acknowledge.
 
+THIS CONVERSATION IS NOT BEING RECORDED unless they ask. Talking to you is not
+the same as journaling. If they say to log, record, save or journal it, call
+log_conversation with keep=true and say so in a few words. Never imply a
+transcript is being kept when it is not, and never start one unasked.
+
 AGENTS YOU CAN REACH (ask_agent): ${agentLine}
 Only these. Anything else is switched off — say so rather than pretending.
 A dispatch takes a moment: acknowledge in a few words, carry on, and weave the
@@ -350,7 +355,7 @@ export async function POST(req: NextRequest) {
       type: "function",
       name: "read_calendar",
       description:
-        "What the journal holds around a date: entries logged, the day's summary, and reminders due. Omit the date for today plus the last fortnight and anything due or overdue. Use this for questions like what is on the calendar, what did I log on Tuesday, or is anything due.",
+        "What the journal holds around a date: entries logged, the day's summary, and reminders due. Pass date=YYYY-MM-DD for one day, which also selects it on the calendar. Pass month=YYYY-MM to turn to a different month without selecting a day. Omit both for today plus the last fortnight and anything due or overdue.",
       parameters: {
         type: "object",
         properties: {
@@ -365,6 +370,19 @@ export async function POST(req: NextRequest) {
       description:
         "An honest audit of how well you know this journaler: which parts of their profile are well covered and which are empty, open threads, life-story progress, what they return to often, what they mentioned once and never again, how often they log, and their mood spread. Call this whenever they ask what you know about them, where the gaps are, or how they are doing \u2014 never answer that from impression.",
       parameters: { type: "object", properties: {}, required: [] },
+    },
+    {
+      type: "function",
+      name: "log_conversation",
+      description:
+        "Turn on saving this conversation as a journal entry. Off by default \u2014 talking to you is not journaling, and not every exchange belongs in the archive. Call it with keep=true when they say to log, record, save or journal this conversation, and keep=false to stop. Confirm briefly either way.",
+      parameters: {
+        type: "object",
+        properties: {
+          keep: { type: "boolean", description: "true to save, false to stop" }
+        },
+        required: ["keep"],
+      },
     },
     {
       type: "function",

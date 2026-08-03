@@ -286,7 +286,7 @@ const CLIENT_TOOLS = [
     type: "client",
     name: "read_calendar",
     description:
-      "What the journal holds around a date: entries logged, the day's summary, and reminders due. Omit the date for today plus the last fortnight and anything due or overdue. Use this for questions like what is on the calendar, what did I log on Tuesday, or is anything due.",
+      "What the journal holds around a date: entries logged, the day's summary, and reminders due. Pass date=YYYY-MM-DD for one day, which also selects it on the calendar. Pass month=YYYY-MM to turn to a different month without selecting a day. Omit both for today plus the last fortnight and anything due or overdue.",
     expects_response: true,
     response_timeout_secs: 15,
     parameters: {
@@ -305,6 +305,21 @@ const CLIENT_TOOLS = [
     expects_response: true,
     response_timeout_secs: 15,
     parameters: { type: "object", properties: {}, required: [] },
+  },
+  {
+    type: "client",
+    name: "log_conversation",
+    description:
+      "Turn on saving this conversation as a journal entry. Off by default \u2014 talking to you is not journaling, and not every exchange belongs in the archive. Call it with keep=true when they say to log, record, save or journal this conversation, and keep=false to stop. Confirm briefly either way.",
+    expects_response: true,
+    response_timeout_secs: 10,
+    parameters: {
+      type: "object",
+      properties: {
+        keep: { type: "boolean", description: "true to save, false to stop" }
+      },
+      required: ["keep"],
+    },
   },
   {
     type: "client",
