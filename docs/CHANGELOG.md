@@ -49,6 +49,14 @@ and a hashed three-word phrase to unlock by voice.
   network round trip.
 - The controller is mounted in the root layout so it survives navigation.
 
+**Voice navigation and recording control.** Spoken commands drive capture, not
+just routing: beginning an entry opens the capture view and starts the
+recorder, stopping it commits the entry outright, and cancelling discards it.
+Leaving the live view to record ends the paid session, so the assistant cannot
+talk over an entry, and the idle lock is suspended while recording so a quiet
+stretch cannot strand you mid-entry. The agent can also route the console
+itself when asked to see or open part of the journal.
+
 ### Changed
 
 - Renamed to **MomentOS**: page title, PWA manifest, header wordmark, About
@@ -108,7 +116,8 @@ one is reported separately.
 - The unlock phrase is spoken aloud. It guards against ambient audio triggering
   the microphone; it is not a secret from someone within earshot.
 - Wake detection accuracy depends on the local model size and is configurable.
-- Voice commands currently open the relevant capture view but do not yet drive
-  recording; view routing and recorder control land next.
+- Recording is committed as soon as it is stopped by voice, with no review
+  step — there is nobody at the keyboard to approve one. Stopping by hand still
+  goes through review as before.
 - Frame-level visual analysis requires several gigabytes of accelerator memory
   and is disabled by default.
