@@ -26,6 +26,8 @@ type ElevenConversation = {
   endSession: () => Promise<void>;
   getInputVolume: () => number;
   getOutputVolume: () => number;
+  /** injects text as conversation context without a user turn */
+  sendContextualUpdate: (text: string) => void;
 };
 
 /** Wall clock, behind a call the React compiler won't read as render-impure. */
@@ -46,7 +48,8 @@ function exposeDebugHandle(pc: RTCPeerConnection) {
 async function runTool(
   name: string,
   args: Record<string, unknown>,
-  nav?: (view: string) => boolean
+  nav?: (view: string) => boolean,
+  onDispatch?: (taskId: string, label: string) => void
 ) {
   try {
     if (name === "show_view") {
@@ -55,6 +58,25 @@ async function runTool(
       return nav(view)
         ? { shown: view }
         : { error: `unknown view "${view}"`, known: Object.keys(VIEWS) };
+    }
+    if (name === "ask_agent") {
+      const res = await fetch("/api/agents/ask", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          agent: String(args.agent ?? ""),
+          prompt: String(args.question ?? ""),
+        }),
+      });
+      const d = await res.json();
+      if (!res.ok) return { error: d.error, message: d.message };
+      // A ticket, not an answer — the result is injected when it lands.
+      onDispatch?.(d.taskId, d.label ?? d.agent);
+      return {
+        dispatched: true,
+        agent: d.label ?? d.agent,
+        note: "Answer will arrive shortly; acknowledge briefly and continue.",
+      };
     }
     if (name === "create_pin") {
       const res = await fetch("/api/pins", {
@@ -183,6 +205,69 @@ export default function LiveConsole({ sol }: { sol: number }) {
     turnsRef.current.push(turn);
     setTurns([...turnsRef.current]);
   };
+
+  /**
+   * Answers that arrive after the tool call has already returned.
+   *
+   * A dispatch outlives the tool call that started it, so the answer has to be
+   * pushed back into a conversation that has moved on. Both providers support
+   * injecting context without faking a user turn: ElevenLabs has
+   * sendContextualUpdate, and the Realtime API takes a system message followed
+   * by an explicit response.create.
+   */
+  const pendingRef = useRef<Map<string, string>>(new Map());
+  const [pendingCount, setPendingCount] = useState(0);
+
+  const trackDispatch = (taskId: string, label: string) => {
+    pendingRef.current.set(taskId, label);
+    setPendingCount(pendingRef.current.size);
+  };
+
+  const injectContext = (text: string) => {
+    if (providerRef.current === "elevenlabs") {
+      convRef.current?.sendContextualUpdate(text);
+      return;
+    }
+    const dc = dcRef.current;
+    if (!dc || dc.readyState !== "open") return;
+    dc.send(
+      JSON.stringify({
+        type: "conversation.item.create",
+        item: {
+          type: "message",
+          role: "system",
+          content: [{ type: "input_text", text }],
+        },
+      })
+    );
+    dc.send(JSON.stringify({ type: "response.create" }));
+  };
+
+  useEffect(() => {
+    if (mode !== "live" || pendingCount === 0) return;
+    const iv = setInterval(async () => {
+      for (const [taskId, label] of [...pendingRef.current]) {
+        try {
+          const res = await fetch(`/api/agents/tasks/${taskId}`);
+          if (!res.ok) continue;
+          const t = await res.json();
+          if (t.status !== "done" && t.status !== "error") continue;
+          pendingRef.current.delete(taskId);
+          setPendingCount(pendingRef.current.size);
+          injectContext(
+            t.status === "done"
+              ? `${label} answered the question you dispatched: ${t.result}\n\nRelay this to the journaler in your own words, briefly and conversationally.`
+              : `${label} could not answer: ${t.error ?? "unknown error"}. Tell the journaler plainly, and do not invent an answer.`
+          );
+          pushTurn("agent", `[${label}] ${String(t.result ?? t.error ?? "").slice(0, 300)}`);
+        } catch {
+          /* transient — retried on the next tick */
+        }
+      }
+    }, 2000);
+    return () => clearInterval(iv);
+  }, [mode, pendingCount]);
+
 
   const attachAnalyser = (
     ctx: AudioContext,
@@ -446,6 +531,10 @@ export default function LiveConsole({ sol }: { sol: number }) {
               JSON.stringify(await runTool("create_pin", args)),
             show_view: async (args: Record<string, unknown>) =>
               JSON.stringify(await runTool("show_view", args, navigate)),
+            ask_agent: async (args: Record<string, unknown>) =>
+              JSON.stringify(
+                await runTool("ask_agent", args, navigate, trackDispatch)
+              ),
           },
           onMessage: ({ message, role }) =>
             pushTurn(role === "user" ? "user" : "agent", message),
@@ -588,7 +677,7 @@ export default function LiveConsole({ sol }: { sol: number }) {
           } catch {
             /* malformed arguments — runTool still returns a usable shape */
           }
-          const output = await runTool(e.name, args, navigate);
+          const output = await runTool(e.name, args, navigate, trackDispatch);
           dc.send(
             JSON.stringify({
               type: "conversation.item.create",

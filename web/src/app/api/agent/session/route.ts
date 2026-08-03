@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db, USER_ID } from "@/lib/db";
+import { AGENTS, tiers } from "@/lib/agents";
 import {
   elevenConfig,
   voiceProvider,
@@ -88,6 +89,12 @@ async function buildInstructions(): Promise<string> {
     ),
   ]);
 
+  const enabled = await tiers();
+  const on = AGENTS.filter((a) => enabled[a.id] === "ask");
+  const agentLine = on.length
+    ? on.map((a) => `${a.id} (${a.label})`).join(", ")
+    : "none are enabled";
+
   const recentLines = recent.rows
     .map(
       (e) =>
@@ -139,6 +146,11 @@ ${pinLines || "- none"}
 
 When the journaler says "remind me", "pin that", "note that down", or gives a
 task with a date, call create_pin immediately — do not just acknowledge.
+
+AGENTS YOU CAN REACH (ask_agent): ${agentLine}
+Only these. Anything else is switched off — say so rather than pretending.
+A dispatch takes a moment: acknowledge in a few words, carry on, and weave the
+answer in naturally when it arrives. Never guess it.
 
 You can also drive the console. When they ask to see, open, or go to something,
 call show_view rather than describing where it is. If they say they want to
@@ -282,6 +294,27 @@ export async function POST(req: NextRequest) {
           },
         },
         required: ["text"],
+      },
+    },
+    {
+      type: "function",
+      name: "ask_agent",
+      description:
+        "Hand a question to a coding agent running on this machine — for anything outside the journal: the web, the filesystem, code, or what another agent has been doing. Returns immediately with a ticket, NOT an answer; say briefly that you're checking, then keep talking. The answer arrives on its own and you will be told. Never invent the answer while waiting.",
+      parameters: {
+        type: "object",
+        properties: {
+          agent: {
+            type: "string",
+            description: "which agent to ask; use one that is listed as enabled",
+          },
+          question: {
+            type: "string",
+            description:
+              "the question, self-contained — the agent has no journal context",
+          },
+        },
+        required: ["agent", "question"],
       },
     },
     {

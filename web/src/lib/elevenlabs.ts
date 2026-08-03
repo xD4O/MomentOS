@@ -268,6 +268,29 @@ const CLIENT_TOOLS = [
   },
   {
     type: "client",
+    name: "ask_agent",
+    description:
+      "Hand a question to a coding agent running on this machine — for anything outside the journal: the web, the filesystem, code, or what another agent has been doing. Returns immediately with a ticket, NOT an answer; say briefly that you're checking, then keep talking. The answer arrives on its own and you will be told. Never invent the answer while waiting.",
+    expects_response: true,
+    response_timeout_secs: 15,
+    parameters: {
+      type: "object",
+      properties: {
+        agent: {
+          type: "string",
+          description: "which agent to ask; use one listed as enabled",
+        },
+        question: {
+          type: "string",
+          description:
+            "the question, self-contained — the agent has no journal context",
+        },
+      },
+      required: ["agent", "question"],
+    },
+  },
+  {
+    type: "client",
     name: "show_view",
     description:
       "Open a view in the console for the journaler. Use it whenever they ask to see, open, go to, or pull up part of the journal, and before answering a question the view itself answers better. Views: live, record, write, timeline, search, calendar, pins, catalog, debriefs, stats, story, starmap, vault, profile, settings.",

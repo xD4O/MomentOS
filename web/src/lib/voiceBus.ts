@@ -78,6 +78,7 @@ export const VIEWS = {
   calendar: "/calendar",
   pins: "/pins",
   catalog: "/catalog",
+  agents: "/agents",
   debriefs: "/debriefs",
   stats: "/stats",
   story: "/story",

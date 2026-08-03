@@ -49,6 +49,22 @@ and a hashed three-word phrase to unlock by voice.
   network round trip.
 - The controller is mounted in the root layout so it survives navigation.
 
+**Agent dispatch.** The voice agent can hand a question to a coding agent
+running on the same machine — for anything outside the journal: the web, the
+filesystem, code, or what another agent has been doing — and read the answer
+back when it lands.
+
+- Dispatches are queued and drained by the worker, never run inline: they
+  outlast what a voice tool call may block for. The tool returns a ticket, the
+  assistant acknowledges and carries on, and the answer is injected into the
+  conversation when it arrives, without faking a turn from the journaler.
+- Agents are configuration rather than code, so adding a platform is a row.
+- Every agent is off until enabled, runs read-only, and receives only the
+  question — never journal content. Concurrent dispatches are capped so a stuck
+  loop cannot spend without bound.
+- An agent console lists every dispatch live: which agent, the question, timing,
+  cost where the platform reports it, and the full answer or error.
+
 **Voice navigation and recording control.** Spoken commands drive capture, not
 just routing: beginning an entry opens the capture view and starts the
 recorder, stopping it commits the entry outright, and cancelling discards it.
