@@ -249,6 +249,26 @@ export default function LiveConsole({ sol }: { sol: number }) {
    * It is delivered as context, not as a scripted line, so the assistant
    * raises it in its own words and it flows into conversation.
    */
+  /**
+   * The rest of what was said with the wake word — "hey memento, what's on for
+   * today" — handed over once the transport is up, so it does not have to be
+   * repeated.
+   */
+  useEffect(() => {
+    if (mode !== "live") return;
+    const utterance = sessionStorage.getItem("memento_wake_utterance");
+    if (!utterance) return;
+    sessionStorage.removeItem("memento_wake_utterance");
+    if (!utterance.trim()) return;
+    const t = setTimeout(() => {
+      injectContext(
+        `The journaler opened this session by saying: "${utterance}". Respond to that directly rather than greeting them first.`
+      );
+      pushTurn("user", utterance);
+    }, 900);
+    return () => clearTimeout(t);
+  }, [mode]);
+
   useEffect(() => {
     if (mode !== "live") return;
     const raw = sessionStorage.getItem("momentos_pending_nudge");
@@ -812,6 +832,26 @@ export default function LiveConsole({ sol }: { sol: number }) {
       setMode("error");
     }
   };
+
+  /**
+   * Auto-start when the always-on controller sent us here.
+   *
+   * It navigates with ?wake=1 and parks the rest of the utterance, so waking
+   * lands in a running session rather than on an idle page waiting to be
+   * clicked — which is the whole point of hands-free. Without this the wake
+   * word appeared to do nothing at all.
+   */
+  const beginRef = useRef<() => void>(() => {});
+  useEffect(() => {
+    beginRef.current = () => void begin();
+  });
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (new URLSearchParams(window.location.search).get("wake") !== "1") return;
+    // strip it so a refresh doesn't silently reopen a paid session
+    window.history.replaceState({}, "", window.location.pathname);
+    beginRef.current();
+  }, []);
 
   return (
     <main className="mx-auto max-w-5xl px-5 pb-24 pt-8">
