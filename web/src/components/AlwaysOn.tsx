@@ -3,7 +3,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { emitVoiceCommand } from "@/lib/voiceBus";
-import { closeHeldSession, isSessionLive } from "@/app/live/LiveConsole";
+import {
+  closeHeldSession,
+  endHeldSession,
+  heldLevels,
+  isSessionLive,
+  startHeldSession,
+} from "@/app/live/LiveConsole";
 
 /**
  * The always-on spine.
@@ -122,6 +128,8 @@ export default function AlwaysOn() {
   const [heard, setHeard] = useState<string | null>(null);
   const [countdown, setCountdown] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** null when no call; otherwise who currently holds the floor */
+  const [halo, setHalo] = useState<"speaking" | "listening" | null>(null);
 
   const stageRef = useRef<Stage>("off");
   const streamRef = useRef<MediaStream | null>(null);
@@ -190,7 +198,7 @@ export default function AlwaysOn() {
         if (d.kind === "command") {
           const c = d.command;
           if (c.kind === "lock") {
-            closeHeldSession();
+            void endHeldSession();
             setStageBoth("locked");
             say("Locked.");
             return;
@@ -221,10 +229,27 @@ export default function AlwaysOn() {
           warnedRef.current = false;
           lastVoiceRef.current = Date.now();
           setStageBoth("engaged");
-          // hand the rest of the utterance to the live console so "hey memento,
-          // what's the weather" doesn't have to be said twice
-          sessionStorage.setItem("memento_wake_utterance", d.utterance ?? "");
-          router.push("/live?wake=1");
+          // Start where you are. Being dragged to the live view to hold a
+          // conversation was never the point of hands-free.
+          const r = await startHeldSession({
+            navigate: (path, raw) => {
+              router.push(raw ? path : path);
+              return true;
+            },
+            utterance: d.utterance ?? "",
+          });
+          if (!r.ok) {
+            setStageBoth("armed");
+            if (r.error === "openai_needs_live_view") {
+              // that provider still needs the page's plumbing
+              sessionStorage.setItem("memento_wake_utterance", d.utterance ?? "");
+              setStageBoth("engaged");
+              router.push("/live?wake=1");
+            } else {
+              setError(r.error);
+              say("I couldn't open a session.");
+            }
+          }
         }
       } catch {
         /* transient — the next burst tries again */
@@ -357,6 +382,34 @@ export default function AlwaysOn() {
   useEffect(() => disarm, [disarm]);
 
   /**
+   * The halo: the page edges glow while a call is up — signal colour when the
+   * assistant is speaking, accent when it is your turn.
+   *
+   * This is the whole feedback surface now that waking no longer navigates
+   * anywhere. Without it a live microphone would be invisible, which is not a
+   * state anything should be in silently.
+   */
+  useEffect(() => {
+    if (stage !== "engaged") return;
+    let raf = 0;
+    let last: "speaking" | "listening" | null = null;
+    const tick = () => {
+      const { user, agent } = heldLevels();
+      // default to listening: a live microphone with nobody talking is still
+      // a live microphone, and should look like one
+      const next =
+        agent > 0.02 ? "speaking" : user > 0.02 ? "listening" : last ?? "listening";
+      if (next !== last) {
+        last = next;
+        setHalo(next);
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [stage]);
+
+  /**
    * Proactive nudges.
    *
    * Only while armed — never mid-conversation, never while recording, never
@@ -413,7 +466,7 @@ export default function AlwaysOn() {
         if (left > cfg.warn_s) warnedRef.current = false;
       }
       if (left <= 0) {
-        closeHeldSession();
+        void endHeldSession();
         setStageBoth("locked");
         setCountdown(null);
         say("Locked.");
@@ -434,6 +487,10 @@ export default function AlwaysOn() {
   };
 
   return (
+    <>
+      {stage === "engaged" && halo && (
+        <div className="voice-halo" data-halo={halo} aria-hidden />
+      )}
     <div className="alwayson-pill" role="status" aria-live="polite">
       <span className="beacon" style={{ background: TONE[stage] }} aria-hidden />
       <span className="label" style={{ color: TONE[stage] }}>
@@ -464,5 +521,6 @@ export default function AlwaysOn() {
         </span>
       )}
     </div>
+    </>
   );
 }

@@ -190,6 +190,156 @@ export function closeHeldSession() {
   h.audioCtx?.close().catch(() => {});
 }
 
+/** Live levels, for anything that wants to visualise the call. */
+export function heldLevels(): { user: number; agent: number } {
+  if (!held?.conv) return { user: 0, agent: 0 };
+  try {
+    return { user: held.conv.getInputVolume(), agent: held.conv.getOutputVolume() };
+  } catch {
+    return { user: 0, agent: 0 };
+  }
+}
+
+export function heldTurns(): Turn[] {
+  return held?.turns ?? [];
+}
+
+/**
+ * Start a call without a page to host it.
+ *
+ * The always-on controller lives in the layout, so waking has nowhere to render
+ * — and dragging you to the live view just to talk was the wrong answer. This
+ * opens the call in place; the live view is then somewhere you go on purpose,
+ * not somewhere you get sent.
+ *
+ * Deliberately audio-only: session video recording belongs to the live view,
+ * where a camera preview exists to show what is being captured. This path
+ * shares the holder and the tool dispatcher with it, so behaviour cannot drift
+ * on the parts that matter.
+ */
+export async function startHeldSession(opts: {
+  navigate: (path: string, raw?: boolean) => boolean;
+  onTurn?: (t: Turn) => void;
+  utterance?: string;
+}): Promise<{ ok: true } | { ok: false; error: string; needsSetup?: boolean }> {
+  if (held) return { ok: true };
+  try {
+    const minted = await fetch("/api/agent/session", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mode: "converse" }),
+    });
+    if (minted.status === 501) {
+      const d = await minted.json();
+      return { ok: false, error: d.message ?? "not configured", needsSetup: true };
+    }
+    if (!minted.ok) return { ok: false, error: `session mint failed (${minted.status})` };
+    const session = await minted.json();
+    if (session.provider !== "elevenlabs")
+      // The OpenAI path needs the page's data channel plumbing; sending you
+      // there is honest rather than silently doing nothing.
+      return { ok: false, error: "openai_needs_live_view" };
+
+    const mic = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true },
+    });
+    const { Conversation } = await import("@elevenlabs/client");
+    const turns: Turn[] = [];
+    const startedAt = now();
+    const conv = (await Conversation.startSession({
+      conversationToken: session.token,
+      connectionType: "webrtc",
+      overrides: session.overrides,
+      clientTools: {
+        search_journal: async (a: Record<string, unknown>) =>
+          JSON.stringify(await runTool("search_journal", a)),
+        create_pin: async (a: Record<string, unknown>) =>
+          JSON.stringify(await runTool("create_pin", a)),
+        show_view: async (a: Record<string, unknown>) =>
+          JSON.stringify(await runTool("show_view", a, opts.navigate)),
+        open_entry: async (a: Record<string, unknown>) =>
+          JSON.stringify(await runTool("open_entry", a, opts.navigate)),
+        read_calendar: async (a: Record<string, unknown>) =>
+          JSON.stringify(await runTool("read_calendar", a, opts.navigate)),
+        ask_agent: async (a: Record<string, unknown>) =>
+          JSON.stringify(await runTool("ask_agent", a, opts.navigate)),
+      },
+      onMessage: ({ message, role }) => {
+        if (!message?.trim()) return;
+        const t = {
+          speaker: role === "user" ? ("user" as const) : ("agent" as const),
+          text: message.trim(),
+          t: Math.max(0, (now() - startedAt) / 1000),
+        };
+        turns.push(t);
+        opts.onTurn?.(t);
+      },
+      onDisconnect: (details) => {
+        if (details.reason !== "user" && held) void endHeldSession();
+      },
+    })) as unknown as ElevenConversation;
+
+    holdSession({
+      provider: "elevenlabs",
+      conv,
+      pc: null,
+      dc: null,
+      audio: null,
+      mic,
+      cam: null,
+      audioCtx: null,
+      recorder: null,
+      recChunks: [],
+      turns,
+      startedAt,
+      cost: 0,
+      rates: { audioIn: 32, audioOut: 64, textIn: 4, textOut: 16 },
+    });
+
+    if (opts.utterance?.trim())
+      setTimeout(
+        () =>
+          conv.sendContextualUpdate(
+            `The journaler opened this session by saying: "${opts.utterance}". Respond to that directly rather than greeting them first.`
+          ),
+        900
+      );
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+/**
+ * End a call and land the transcript as an entry.
+ *
+ * A conversation that vanishes because you walked away is a lost journal
+ * entry, which is the one thing this application exists not to do.
+ */
+export async function endHeldSession(): Promise<string | null> {
+  const h = held;
+  if (!h) return null;
+  const turns = [...h.turns];
+  const startedAt = h.startedAt;
+  closeHeldSession();
+  if (turns.length === 0) return null;
+  try {
+    const res = await fetch("/api/sessions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        startedAt: new Date(startedAt).toISOString(),
+        turns,
+        hasMedia: false,
+      }),
+    });
+    if (!res.ok) return null;
+    return (await res.json()).id ?? null;
+  } catch {
+    return null;
+  }
+}
+
 // Presence surfaces, cycled in this order:
 //   waveform — layered contours that deform per-angle on speech
 //   ring     — concentric rings that swell with level

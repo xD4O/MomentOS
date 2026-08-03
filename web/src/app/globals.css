@@ -1417,3 +1417,31 @@ html[data-pulse="smooth"] {
 @media (max-width: 640px) {
   .alwayson-pill { left: 1rem; right: 1rem; bottom: 3.5rem; }
 }
+
+/* Voice halo — the page edges glow while a call is live, so an open
+   microphone is never invisible. Signal hue while the assistant speaks,
+   accent while it is your turn. */
+.voice-halo {
+  position: fixed;
+  inset: 0;
+  z-index: 55;
+  pointer-events: none;
+  border: 2px solid transparent;
+  transition: box-shadow .5s ease, border-color .5s ease;
+}
+.voice-halo[data-halo="listening"] {
+  border-color: color-mix(in srgb, var(--amber) 55%, transparent);
+  box-shadow: inset 0 0 34px -8px var(--amber), inset 0 0 90px -40px var(--amber);
+  animation: halo-breathe 3.2s ease-in-out infinite;
+}
+.voice-halo[data-halo="speaking"] {
+  border-color: color-mix(in srgb, var(--cyan) 70%, transparent);
+  box-shadow: inset 0 0 46px -6px var(--cyan), inset 0 0 120px -34px var(--cyan);
+}
+@keyframes halo-breathe {
+  0%, 100% { opacity: .68; }
+  50%      { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .voice-halo { animation: none !important; }
+}
