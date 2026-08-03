@@ -9,11 +9,11 @@ described rather than quoted, since git history is permanent. The unredacted
 copy stays off-repo.
 
 **Repo:** [xD4O/MomentOS](https://github.com/xD4O/MomentOS) — private, `main`,
-tag `v0.01`, 22 commits — 9 inherited from the predecessor repo, 13 from this
-session. Working tree clean at `de5e165`.
-Since the rename commit: **40 files, +5106 / −67, 24 new**.
+tag `v0.01`, 31 commits — 9 inherited from the predecessor repo, 22 from this
+session. Working tree clean at `70f6496`.
+Since the rename commit: **46 files, +6145 / −71, 27 new**.
 The tree lives at `~/Desktop/memento` — the directory name is unchanged on
-purpose (§13).
+purpose (§15).
 
 ---
 
@@ -173,6 +173,36 @@ The update now rebuilds the whole object.
 **Console at `/agents`:** every dispatch — agent, question, status, timing,
 cost where reported, full answer or error on expand.
 
+### The tools the assistant actually has
+
+| tool | what it is for |
+|---|---|
+| `search_journal` | the past, semantic + keyword; returns entry ids |
+| `open_entry` | put a specific entry on screen, optionally at a timestamp |
+| `read_calendar` | a date, or the near term; opens that day as well as describing it |
+| `review_understanding` | an evidence-backed audit of how well the journal knows you |
+| `create_pin` | a reminder or note |
+| `show_view` | route the console |
+| `ask_agent` | anything outside the journal — the web, files, code, another agent |
+
+`search_journal` had computed `entry_id` internally from the start and thrown
+it away on the way out, so the assistant could discuss an entry and never open
+one. Returning it is what made `open_entry` possible at all.
+
+`review_understanding` exists because "where are the gaps in what you know
+about me" is precisely the question a model answers confidently and generically
+if left to impression. Every figure it returns is countable — populated versus
+empty profile categories, threads gone quiet and for how long, life-story
+progress, what you return to, what you mentioned once and never again, logging
+cadence, mood spread. The prompt then leads with what is well established and
+cites it, names empty categories as something the *record* lacks rather than
+something you neglected, and offers at most one next step sized to a single
+conversation. An honest read of a record, not an assessment of a person.
+
+Note that adding any client tool means **re-provisioning** the ElevenLabs
+agent — they are fixed at provision time. That has now happened five times;
+superseded agents are deleted each time.
+
 ### Live output
 
 Output streams as the agent works rather than appearing at the end:
@@ -267,11 +297,84 @@ Worth remembering as a class of bug: it produced no error anywhere. The server
 was healthy, the request was never sent, and the UI gave no sign of unsaved
 state.
 
+## 8. Talking from anywhere
+
+Waking used to navigate to the live view. That was wrong: hands-free means not
+being moved somewhere to speak. The call now opens in place, from the always-on
+controller in the layout — which has no page to render into, so the feedback is
+the page itself.
+
+**The halo.** While a call is up the page edges glow: accent while it is your
+turn, signal while the assistant speaks, breathing gently, and still under
+`prefers-reduced-motion`. Without it a live microphone would be invisible,
+which is not a state anything should be in silently.
+
+The live view is now somewhere you go on purpose. Asking for it, or saying you
+want to start or record a session, opens it. Nothing else sends you there.
+
+**Announcements use your own voice.** "Listening", "Locked", "Locking in 30
+seconds" go through ElevenLabs rather than the browser's robot. The vocabulary
+is fixed and tiny, so each phrase is synthesized once and cached server-side
+and in the page: 304ms the first time, **5.7ms** thereafter, byte-identical.
+Priming happens when the config loads, not when arming — priming on arm raced
+its own synthesis and came out robotic anyway.
+
+The browser voice stays as the fallback, deliberately. "Locking in 30 seconds"
+is the warning that stops you being shut out of your own microphone, so it has
+to survive an expired key or no network — and must never wait on a round trip
+to find that out.
+
+**Ending a call now saves the transcript as an entry.** Locking and idling used
+to discard it. A conversation lost because you walked away is precisely the
+failure this thing exists to prevent.
+
+Two limits: the headless path is audio-only (session video recording stays on
+the live view, where a preview shows what is being captured), and it is
+ElevenLabs-only — the OpenAI provider still needs that page's data-channel
+plumbing, so it says so and sends you there rather than silently failing.
+
+## 9. What real use found
+
+Everything below came from actually speaking to it, and none of it from
+testing. Worth recording as a class: **every one produced no error anywhere.**
+
+**Waking did nothing.** The controller navigated to `/live?wake=1` and parked
+the utterance — and nothing read either. The producer was written, the consumer
+never was. The wake word had worked the whole time.
+
+**Routing hung up on you.** `show_view` calls `router.push`, React unmounts the
+page, and the page's cleanup ended the call. Asking to see the timeline worked
+and went silent on arrival. The connection now lives outside the component
+tree; only an explicit end, locking, or disarming closes it. Remote audio moved
+to a detached element for the same reason.
+
+**Every named view was broken.** The headless navigate read
+`router.push(raw ? path : path)` — identical branches — so a view name was
+pushed as a bare string and resolved *relative* to the current URL. From an
+entry page, "timeline" became `/entry/timeline`. It only looked like a timeline
+bug; Agents was equally unreachable.
+
+**Dispatched answers arrived with nobody listening.** The page had a loop
+watching for them; a headless call did not, and `ask_agent` was wired there
+without the callback that registers one. Hermes answered a weather question in
+24 seconds, correctly, to no one.
+
+**"Are you still there?" every few seconds.** The agent's turn timeout was
+**7s** — wrong for a journal, where a long pause is usually someone deciding
+what to say, and unbearable while a dispatched agent thinks for half a minute.
+Now 45s, filler off, and the prompt says to acknowledge a dispatch once and
+then wait quietly. It is also told its own instructions are not a topic.
+
+**Video would not play.** `media_mime` is stored as MediaRecorder reports it —
+`video/mp4;codecs=avc1,opus` — and served verbatim that is a malformed header:
+the unquoted comma parses as two media types, so the browser refuses to decode.
+Range serving had been correct all along. Only the container is sent now.
+
 ---
 
 # Part two — the machine
 
-## 8. Whisper on the GPU
+## 10. Whisper on the GPU
 
 Both models were silently on **CPU**. PyPI ships only a CPU-only aarch64
 `ctranslate2` (16.9 MB, zero CUDA symbols), so faster-whisper had no CUDA to
@@ -298,7 +401,7 @@ The wake model also moved `tiny` → `base` (`WAKE_WHISPER_MODEL`), which hears
 the name correctly where `tiny` produced "Momento". `base` isn't perfect either
 — if wake misses annoy you, `small` is the next step and cheap now.
 
-## 9. Ollama embeddings 500 — a regression introduced here
+## 11. Ollama embeddings 500 — a regression introduced here
 
 `/api/embed` returned a bare `500`; the real cause was `CUDA error: out of
 memory` in `ggml_cuda_init`. The GB10 shares one 121.7 GiB pool between CPU and
@@ -320,7 +423,7 @@ transcription. Verified: `device=cuda compute=float16` **and** `emb=yes` in the
 same pass. The wake `base` model does stay resident (~184 MiB) — that is what
 keeps wake detection at 65ms.
 
-## 10. Vision analysis — off
+## 12. Vision analysis — off
 
 `qwen2.5vl:7b` needs ~6-8 GiB and cannot load in the available headroom. It had
 **never** worked here: 0 of 4 video entries have a Visual Log, 0 successes
@@ -331,7 +434,7 @@ Ollama logs `evicting a model to make space` on each failed attempt, then
 spends ~11.6s reloading `qwen2.5:7b` for the metadata step. One checkbox to
 reverse: **Settings → Vision Analysis**.
 
-## 11. vLLM — deliberately left alone
+## 13. vLLM — deliberately left alone
 
 `deepseek-v4-flash` holds ~84% of the box, but it is **not** a standalone
 server:
@@ -349,7 +452,7 @@ Compose: `~/DeepSeek-V4-Flash-Dual-DGX-Spark-1M-Context/docker-compose.dspark.ym
 Your call was to leave it. MomentOS works fully without it; the only gain would
 be re-enabling vision.
 
-## 12. Changes outside the repo
+## 14. Changes outside the repo
 
 `git checkout` will **not** undo these.
 
@@ -376,7 +479,7 @@ transcription gets 3.6× slower with **no error**. Check with:
 
 # Part three — reference
 
-## 13. The rename, and why the assistant kept its name
+## 15. The rename, and why the assistant kept its name
 
 **The product is MomentOS. The assistant is still Memento.** That split is
 load-bearing. Normalized, "MomentOS" is `momentos`, which puts two ordinary
@@ -408,7 +511,7 @@ belongs in its own change.
 gitignored and confirmed absent from `origin/main`. One scan hit was a false
 positive: `S3_ACCESS_KEY=memento` is the MinIO *identifier*, not a secret.
 
-## 14. What's left
+## 16. What's left
 
 - **MCP transport** for Codex and Hermes — warm sessions, thread continuity via
   `codex-reply`. Optimisation, not capability.
@@ -418,11 +521,16 @@ positive: `S3_ACCESS_KEY=memento` is the MinIO *identifier*, not a secret.
   runs — you can watch, not type. A real PTY layer (tmux + xterm.js) would add
   interactivity, though there is nothing to type at while agents are
   fire-and-forget.
+- **The OpenAI provider cannot host a headless call.** It still needs the live
+  view's data-channel plumbing, so waking on that provider sends you there.
+- **Older recordings may still not decode.** The serving fix corrects the
+  header; a file written with an unusual codec combination is a separate
+  problem.
 - **An `act` tier** for agents that may change things, behind a spoken
   confirmation. Deliberately unimplemented rather than present-and-disabled.
 - **Directory rename** to match the product.
 
-## 15. Verification status
+## 17. Verification status
 
 **Verified server-side:** text entries create → index → search; ElevenLabs
 provisioning with tools registered and overrides true; session mint carrying
@@ -433,11 +541,15 @@ platforms; the console feed and its live streaming (bytes climbing 0 → 113 →
 476 mid-run, with incremental reads resuming from an arbitrary offset); every nudge gate refusing correctly; the prompt's
 agent list tracking the enabled set both ways.
 
-**Not verified — needs one real spoken session.** Everything in the browser:
-the wake→session handoff, the parked-command mount race, auto-commit on "stop
-entry", answer injection arriving mid-conversation, and the nudge handoff. The
-server halves are confirmed; whether it *feels* right is what a live session
-will show.
+**Verified by real use**, which is where the whole of §9 came from: waking,
+talking, routing, dispatching, and the calendar and entry tools all exercised
+aloud.
+
+**Still unverified.** The parked-command mount race and auto-commit on
+"stop entry" — spoken recording control has not been exercised end to end. The
+proactive nudge handoff. The halo under a real conversation. And every fix in
+§9 was verified as far as types, lint and a clean build; the ones that only
+manifest in a browser are waiting on the next session.
 
 Settings persistence is verified per control — set, reload, still there —
 across both repaired panels.
@@ -451,19 +563,25 @@ removed, and all feature toggles reset to off. One real thread — *"Advanced
 Memento Features"* — was auto-resolved by a synthetic test entry's reflection
 pass and has been restored to `open`.
 
-## 16. Where things stand right now
+## 18. Where things stand right now
 
 | | |
 |---|---|
 | services | `memento-web`, `memento-worker` active |
 | web | `http://localhost:8742` (use localhost — `getUserMedia` needs a secure context) |
 | worker | wake ASR on `:8745`, both whisper models on GPU |
-| voice provider | ElevenLabs, agent provisioned with 3 tools |
-| always-on | **off**, no unlock phrase set |
-| agents | **all off** |
+| voice provider | ElevenLabs; agent carries all seven tools, `turn_timeout` 45s |
+| always-on | enabled, phrase set; the readout now sits in the header strip |
+| agents | Claude Code and Hermes enabled |
 | proactive nudges | **off** |
 | vision | **off** |
 
-To try it: Settings → Always-On Listening (set three words, enable) → arm the
-pill at bottom right → "Hey Memento". Enable agents and nudges in the same page
-when you want them.
+Arm from the readout in the header strip, then "Hey Memento" — the page edges
+glow and you can talk from wherever you are. Proactive nudges are the one thing
+still switched off; there were overdue reminders in the journal when this was
+written, so it will have something to say the moment it is on.
+
+Phrasing worth remembering: **"Memento, <command>"** is matched locally and
+works while armed — begin, stop, cancel, lock. Everything conversational —
+"open the timeline", "what did I log Tuesday", "what's the weather" — needs the
+call open first.
