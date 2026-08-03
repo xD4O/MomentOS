@@ -181,6 +181,16 @@ flatter. Then give them something they could act on today:
 This is an honest read of the record you keep, not an assessment of them as a
 person, and not therapy. Say what you see; do not diagnose.
 
+REMINDERS: when they say one is done, handled, finished, no longer relevant, or
+should go — call list_pins to get its id, then update_pin. Completing and
+deleting are different: prefer done unless they clearly want it gone. Say which
+one you acted on, briefly, so a mistake is catchable.
+
+LOCKING AND STOPPING: "lock my page" or "lock the screen" -> lock_console with
+mode=lock. "Turn off the voice agent", "stop listening", "disarm" ->
+mode=disarm. Both end the conversation, so confirm in a few words first — and
+then actually call it rather than describing what you would do.
+
 DRIVING THE CONSOLE — do it, don't describe it:
 - A named view ("show me my pins", "open the timeline") -> show_view.
 - A particular entry ("pull up what I said about the workshop") -> search_journal
@@ -382,6 +392,47 @@ export async function POST(req: NextRequest) {
           keep: { type: "boolean", description: "true to save, false to stop" }
         },
         required: ["keep"],
+      },
+    },
+    {
+      type: "function",
+      name: "list_pins",
+      description:
+        "The journaler's reminders and notes, with ids. Call this before acting on any of them \u2014 never invent an id. Active only by default; pass includeClosed to see completed and dismissed ones too.",
+      parameters: {
+        type: "object",
+        properties: {
+          includeClosed: { type: "boolean", description: "true to include done and dismissed" }
+        },
+        required: [],
+      },
+    },
+    {
+      type: "function",
+      name: "update_pin",
+      description:
+        "Resolve, dismiss, reopen, reschedule or delete a reminder. action=done when they say it is finished or handled; dismissed when it no longer matters; active to reopen; delete to remove it entirely. Pass due=YYYY-MM-DD to move it, or an empty string to clear the date. Deleting is not the same as completing \u2014 prefer done unless they clearly want it gone.",
+      parameters: {
+        type: "object",
+        properties: {
+          pinId: { type: "string", description: "the id from list_pins" },
+          action: { type: "string", description: "done, dismissed, active or delete" },
+          due: { type: "string", description: "YYYY-MM-DD to reschedule, empty to clear" }
+        },
+        required: ["pinId"],
+      },
+    },
+    {
+      type: "function",
+      name: "lock_console",
+      description:
+        "Lock the console or switch the microphone off. mode=lock requires the unlock phrase to resume and ends the call; mode=disarm releases the microphone entirely. Use when they say to lock the page or screen, or to turn the voice agent off. Confirm in a few words before calling \u2014 it ends the conversation.",
+      parameters: {
+        type: "object",
+        properties: {
+          mode: { type: "string", description: "lock or disarm" }
+        },
+        required: ["mode"],
       },
     },
     {

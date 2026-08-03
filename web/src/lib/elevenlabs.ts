@@ -323,6 +323,53 @@ const CLIENT_TOOLS = [
   },
   {
     type: "client",
+    name: "list_pins",
+    description:
+      "The journaler's reminders and notes, with ids. Call this before acting on any of them \u2014 never invent an id. Active only by default; pass includeClosed to see completed and dismissed ones too.",
+    expects_response: true,
+    response_timeout_secs: 15,
+    parameters: {
+      type: "object",
+      properties: {
+        includeClosed: { type: "boolean", description: "true to include done and dismissed" }
+      },
+      required: [],
+    },
+  },
+  {
+    type: "client",
+    name: "update_pin",
+    description:
+      "Resolve, dismiss, reopen, reschedule or delete a reminder. action=done when they say it is finished or handled; dismissed when it no longer matters; active to reopen; delete to remove it entirely. Pass due=YYYY-MM-DD to move it, or an empty string to clear the date. Deleting is not the same as completing \u2014 prefer done unless they clearly want it gone.",
+    expects_response: true,
+    response_timeout_secs: 15,
+    parameters: {
+      type: "object",
+      properties: {
+        pinId: { type: "string", description: "the id from list_pins" },
+        action: { type: "string", description: "done, dismissed, active or delete" },
+        due: { type: "string", description: "YYYY-MM-DD to reschedule, empty to clear" }
+      },
+      required: ["pinId"],
+    },
+  },
+  {
+    type: "client",
+    name: "lock_console",
+    description:
+      "Lock the console or switch the microphone off. mode=lock requires the unlock phrase to resume and ends the call; mode=disarm releases the microphone entirely. Use when they say to lock the page or screen, or to turn the voice agent off. Confirm in a few words before calling \u2014 it ends the conversation.",
+    expects_response: true,
+    response_timeout_secs: 15,
+    parameters: {
+      type: "object",
+      properties: {
+        mode: { type: "string", description: "lock or disarm" }
+      },
+      required: ["mode"],
+    },
+  },
+  {
+    type: "client",
     name: "ask_agent",
     description:
       "Hand a question to a coding agent running on this machine — for anything outside the journal: the web, the filesystem, code, or what another agent has been doing. Returns immediately with a ticket, NOT an answer; say briefly that you're checking, then keep talking. The answer arrives on its own and you will be told. Never invent the answer while waiting.",

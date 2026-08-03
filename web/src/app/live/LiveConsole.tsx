@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import dynamic from "next/dynamic";
-import { VIEWS, viewPath } from "@/lib/voiceBus";
+import { VIEWS, emitVoiceCommand, viewPath } from "@/lib/voiceBus";
 
 const AvatarLive = dynamic(() => import("@/components/AvatarLive"), {
   ssr: false,
@@ -100,6 +100,58 @@ async function runTool(
       return on
         ? { logging: true, note: "This conversation will be saved as an entry when it ends." }
         : { logging: false, note: "This conversation will not be saved." };
+    }
+    if (name === "list_pins") {
+      const res = await fetch("/api/pins");
+      if (!res.ok) return { error: "pins unavailable" };
+      const all = await res.json();
+      const rows = (Array.isArray(all) ? all : all.pins ?? []) as Record<
+        string,
+        unknown
+      >[];
+      // ids included so a follow-up can act on one; the assistant must never
+      // invent one
+      return {
+        pins: rows
+          .filter((p) => args.includeClosed === true || p.status === "active")
+          .slice(0, 40)
+          .map((p) => ({
+            id: p.id,
+            text: p.text,
+            kind: p.kind,
+            status: p.status,
+            due: p.due_on ?? null,
+          })),
+      };
+    }
+    if (name === "update_pin") {
+      const id = String(args.pinId ?? "");
+      if (!/^[0-9a-f-]{36}$/i.test(id))
+        return { error: "need the id from a list_pins result" };
+      const action = String(args.action ?? "");
+      if (action === "delete") {
+        const res = await fetch(`/api/pins/${id}`, { method: "DELETE" });
+        return res.ok ? { deleted: true } : { error: "delete failed" };
+      }
+      const body: Record<string, unknown> = {};
+      if (action === "done" || action === "dismissed" || action === "active")
+        body.status = action;
+      if (typeof args.due === "string") body.due = args.due || null;
+      if (Object.keys(body).length === 0)
+        return { error: "action must be done, dismissed, active or delete" };
+      const res = await fetch(`/api/pins/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      return res.ok ? { updated: action || "rescheduled" } : { error: "update failed" };
+    }
+    if (name === "lock_console") {
+      const mode = args.mode === "disarm" ? "disarm" : "lock";
+      emitVoiceCommand({ kind: mode });
+      return mode === "lock"
+        ? { locked: true, note: "Console locked; the unlock phrase is needed." }
+        : { disarmed: true, note: "Microphone released." };
     }
     if (name === "review_understanding") {
       const res = await fetch("/api/agent/understanding");
@@ -340,6 +392,12 @@ export async function startHeldSession(opts: {
           JSON.stringify(await runTool("review_understanding", a)),
         log_conversation: async (a: Record<string, unknown>) =>
           JSON.stringify(await runTool("log_conversation", a)),
+        list_pins: async (a: Record<string, unknown>) =>
+          JSON.stringify(await runTool("list_pins", a)),
+        update_pin: async (a: Record<string, unknown>) =>
+          JSON.stringify(await runTool("update_pin", a)),
+        lock_console: async (a: Record<string, unknown>) =>
+          JSON.stringify(await runTool("lock_console", a)),
         ask_agent: async (a: Record<string, unknown>) =>
           JSON.stringify(
             await runTool("ask_agent", a, opts.navigate, watchDispatch)
@@ -953,6 +1011,12 @@ export default function LiveConsole({ sol }: { sol: number }) {
               JSON.stringify(await runTool("review_understanding", args)),
             log_conversation: async (args: Record<string, unknown>) =>
               JSON.stringify(await runTool("log_conversation", args)),
+            list_pins: async (args: Record<string, unknown>) =>
+              JSON.stringify(await runTool("list_pins", args)),
+            update_pin: async (args: Record<string, unknown>) =>
+              JSON.stringify(await runTool("update_pin", args)),
+            lock_console: async (args: Record<string, unknown>) =>
+              JSON.stringify(await runTool("lock_console", args)),
             ask_agent: async (args: Record<string, unknown>) =>
               JSON.stringify(
                 await runTool("ask_agent", args, navigate, trackDispatch)

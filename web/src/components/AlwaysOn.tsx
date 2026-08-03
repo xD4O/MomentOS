@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { emitVoiceCommand, viewPath } from "@/lib/voiceBus";
+import { emitVoiceCommand, onVoiceCommand, viewPath } from "@/lib/voiceBus";
 import {
   closeHeldSession,
   endHeldSession,
@@ -406,6 +406,26 @@ export default function AlwaysOn() {
   });
 
   useEffect(() => disarm, [disarm]);
+
+  /**
+   * Lock and disarm asked for mid-conversation.
+   *
+   * While a call is up the controller stops sending clips for local matching,
+   * so these cannot come from the grammar — the assistant raises them as a
+   * tool call and they arrive here on the bus.
+   */
+  useEffect(() => {
+    return onVoiceCommand((c) => {
+      if (c.kind === "lock") {
+        void endHeldSession();
+        setStageBoth("locked");
+        say("Locked.");
+      } else if (c.kind === "disarm") {
+        say("Disarmed.");
+        disarmRef.current();
+      }
+    });
+  }, [setStageBoth]);
 
   /**
    * The halo: the page edges glow while a call is up — signal colour when the

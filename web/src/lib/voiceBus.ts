@@ -17,7 +17,12 @@
 export type VoiceCommand =
   | { kind: "begin"; target: "video" | "audio" | "text" | "entry" }
   | { kind: "end" }
-  | { kind: "cancel" };
+  | { kind: "cancel" }
+  // Asked for mid-conversation, these come from the assistant rather than the
+  // local grammar: while a call is up the controller stops sending clips for
+  // matching, so "lock my page" has to arrive as a tool call.
+  | { kind: "lock" }
+  | { kind: "disarm" };
 
 const EVENT = "momentos:voice-command";
 const PARKED_KEY = "momentos_parked_voice_command";

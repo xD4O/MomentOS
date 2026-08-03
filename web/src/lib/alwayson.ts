@@ -128,6 +128,14 @@ export function matchCommand(text: string, name = "memento"): Command | null {
    * by name to make it stop listening is the wrong way round.
    */
   const flat = normalize(text);
+  // Locking is a stopping action too, so like disarm it does not need the
+  // assistant's name — but "lock" alone is far too ordinary a word ("lock the
+  // door", "locked in"), so only these explicit phrasings count.
+  if (
+    /\block (the|my) (page|screen|console)\b/.test(flat) ||
+    flat.includes("lock it up")
+  )
+    return { kind: "lock" };
   // One edit of slack, for the same reason the assistant's name gets it:
   // measured here, "Disarm" was transcribed "Dissarm". At one edit the only
   // dictionary neighbour is "disarms", which is wanted anyway. Two would admit
@@ -135,7 +143,8 @@ export function matchCommand(text: string, name = "memento"): Command | null {
   if (
     words.some((w) => within(w, "disarm", 1)) ||
     flat.includes("stand down") ||
-    flat.includes("stop listening")
+    flat.includes("stop listening") ||
+    /\bturn (off|of) (the )?(voice|voice agent|agent|mic|microphone)\b/.test(flat)
   )
     return { kind: "disarm" };
 
