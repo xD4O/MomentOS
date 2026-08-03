@@ -183,6 +183,32 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json({ ok: true });
   }
 
+  // ── Proactive nudges ────────────────────────────────────────────────────
+  if (body.nudges && typeof body.nudges === "object") {
+    const n = body.nudges as Record<string, unknown>;
+    const NUM: Record<string, [string, number, number]> = {
+      gapMin: ["nudge_gap_min", 15, 480],
+      maxPerDay: ["nudge_max_per_day", 1, 20],
+      quietFrom: ["nudge_quiet_from", 0, 23],
+      quietTo: ["nudge_quiet_to", 0, 23],
+      noEntryAfter: ["nudge_no_entry_after", 0, 23],
+    };
+    for (const [field, [key, lo, hi]] of Object.entries(NUM)) {
+      const v = n[field];
+      if (v === undefined) continue;
+      const num = Math.round(Number(v));
+      if (!Number.isFinite(num) || num < lo || num > hi)
+        return NextResponse.json(
+          { error: `${field} must be between ${lo} and ${hi}` },
+          { status: 400 }
+        );
+      await setSetting(key, String(num));
+    }
+    if (typeof n.enabled === "boolean")
+      await setSetting("nudge_enabled", String(n.enabled));
+    return NextResponse.json({ ok: true });
+  }
+
   // ── ElevenLabs ──────────────────────────────────────────────────────────
   if (typeof body.voiceProvider === "string") {
     if (!PROVIDERS.includes(body.voiceProvider))

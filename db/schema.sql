@@ -207,6 +207,25 @@ ALTER TABLE entries ADD COLUMN IF NOT EXISTS archived_at timestamptz;
 CREATE INDEX IF NOT EXISTS entries_archived ON entries (user_id, archived_at DESC)
   WHERE archived_at IS NOT NULL AND deleted_at IS NULL;
 
+-- Proactive nudges: the log of what the assistant raised unprompted.
+-- Written on delivery rather than derived, because it is what stops the same
+-- reminder being raised twice and what the rate limit counts. A nudge nobody
+-- can silence is a nudge you switch the feature off to escape.
+CREATE TABLE IF NOT EXISTS nudge_log (
+  id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id      uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  kind         text NOT NULL,   -- pin_overdue | pin_due | no_entry | stale_thread | story
+  subject_id   uuid,            -- the pin/thread it concerned, when there is one
+  text         text NOT NULL,
+  outcome      text NOT NULL DEFAULT 'delivered'
+               CHECK (outcome IN ('delivered','dismissed','acted')),
+  delivered_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS nudge_log_recent
+  ON nudge_log (user_id, delivered_at DESC);
+CREATE INDEX IF NOT EXISTS nudge_log_subject
+  ON nudge_log (user_id, kind, subject_id, delivered_at DESC);
+
 -- Agent dispatch: questions handed to an external coding agent and answered
 -- asynchronously. A dispatch can take minutes, far longer than a voice tool
 -- call may block, so the request is queued here and the answer is delivered

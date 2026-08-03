@@ -243,6 +243,37 @@ export default function LiveConsole({ sol }: { sol: number }) {
     dc.send(JSON.stringify({ type: "response.create" }));
   };
 
+  /**
+   * A nudge that opened this session waits here until the transport is up —
+   * injecting before the session is live would be shouted into a closed pipe.
+   * It is delivered as context, not as a scripted line, so the assistant
+   * raises it in its own words and it flows into conversation.
+   */
+  useEffect(() => {
+    if (mode !== "live") return;
+    const raw = sessionStorage.getItem("momentos_pending_nudge");
+    if (!raw) return;
+    sessionStorage.removeItem("momentos_pending_nudge");
+    let nudge: { id: string; text: string };
+    try {
+      nudge = JSON.parse(raw);
+    } catch {
+      return;
+    }
+    // a beat, so the greeting isn't stepped on
+    const t = setTimeout(() => {
+      injectContext(
+        `Something to raise with the journaler now, unprompted: ${nudge.text}\n\nOpen with it naturally in one or two sentences, then let the conversation go where they take it.`
+      );
+      void fetch("/api/proactive", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: nudge.id, outcome: "delivered" }),
+      });
+    }, 1200);
+    return () => clearTimeout(t);
+  }, [mode]);
+
   useEffect(() => {
     if (mode !== "live" || pendingCount === 0) return;
     const iv = setInterval(async () => {

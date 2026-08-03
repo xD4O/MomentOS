@@ -33,6 +33,14 @@ const SILENCE_MS = 700;
 const MIN_SPEECH_MS = 350;
 const MAX_CLIP_MS = 9000;
 
+// How often to ask whether anything is worth raising. The server governor does
+// the real rate limiting; this only decides how promptly a due nudge surfaces.
+const NUDGE_POLL_MS = 60_000;
+// Somebody must have spoken within this window for the room to count as
+// occupied — otherwise a nudge is delivered to an empty chair and still spends
+// its slot against the daily limit.
+const PRESENCE_WINDOW_MS = 15 * 60_000;
+
 function say(text: string) {
   try {
     // System announcements use the browser voice, not the paid provider:
@@ -271,6 +279,42 @@ export default function AlwaysOn() {
   }, [setStageBoth]);
 
   useEffect(() => disarm, [disarm]);
+
+  /**
+   * Proactive nudges.
+   *
+   * Only while armed — never mid-conversation, never while recording, never
+   * locked. Presence is required too: the server's governor cannot tell an
+   * empty room from a quiet one, and a reminder spoken to nobody is both
+   * wasted and, once it counts against the daily limit, actively harmful.
+   * Recent speech is the evidence that somebody is here to hear it.
+   */
+  useEffect(() => {
+    if (stage !== "armed") return;
+    const iv = setInterval(async () => {
+      if (stageRef.current !== "armed") return;
+      const quietFor = Date.now() - lastVoiceRef.current;
+      if (quietFor > PRESENCE_WINDOW_MS) return; // nobody in the room
+      try {
+        const res = await fetch("/api/proactive", { method: "POST" });
+        if (!res.ok) return;
+        const d = await res.json();
+        if (!d.nudge) return;
+        // Hand it to the live console the same way a wake utterance travels.
+        sessionStorage.setItem(
+          "momentos_pending_nudge",
+          JSON.stringify({ id: d.nudge.id, text: d.nudge.text })
+        );
+        warnedRef.current = false;
+        lastVoiceRef.current = Date.now();
+        setStageBoth("engaged");
+        router.push("/live?wake=1");
+      } catch {
+        /* transient — retried next tick */
+      }
+    }, NUDGE_POLL_MS);
+    return () => clearInterval(iv);
+  }, [stage, router, setStageBoth]);
 
   /** Idle → spoken warning → lock. Speech of any kind resets the clock. */
   useEffect(() => {

@@ -67,6 +67,35 @@ export default function SettingsPage() {
   const [aoMsg, setAoMsg] = useState<string | null>(null);
   const [aoBusy, setAoBusy] = useState(false);
 
+  // Proactive nudges
+  const [nudge, setNudge] = useState({
+    enabled: false, gapMin: 90, maxPerDay: 4,
+    quietFrom: 22, quietTo: 8, noEntryAfter: 20,
+  });
+  const [nudgeBlocked, setNudgeBlocked] = useState<string | null>(null);
+  const [nudgeMsg, setNudgeMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    fetch("/api/proactive")
+      .then((r) => r.json())
+      .then((d) => {
+        if (d.config) setNudge(d.config);
+        setNudgeBlocked(d.blocked ?? null);
+      })
+      .catch(() => {});
+  }, []);
+
+  const saveNudge = async (patch: Record<string, unknown>) => {
+    const next = { ...nudge, ...patch };
+    setNudge(next);
+    const res = await fetch("/api/account", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ nudges: next }),
+    });
+    setNudgeMsg(res.ok ? "Saved." : "Save failed.");
+  };
+
   // Agents
   type AgentRow = { id: string; label: string; hint: string; tier: "off" | "ask" };
   const [agents, setAgents] = useState<AgentRow[]>([]);
@@ -1002,6 +1031,60 @@ export default function SettingsPage() {
             is saved in full either way.
           </p>
         </div>
+      </section>
+
+      <section className="panel mb-6 px-5 py-4">
+        <div className="label mb-3" style={{ color: "var(--amber)" }}>
+          Proactive Nudges
+        </div>
+        <p className="label mb-3" style={{ whiteSpace: "normal", opacity: 0.7, maxWidth: "58ch" }}>
+          Let the assistant raise something on its own — an overdue reminder, a
+          day with nothing logged, a thread gone quiet. Only while listening and
+          only when it can hear you are there.
+        </p>
+
+        <div className="mb-3 flex flex-wrap items-center gap-3">
+          <button
+            className={nudge.enabled ? "chip" : "chip dim"}
+            style={{ cursor: "pointer", minWidth: "5.5em" }}
+            onClick={() => saveNudge({ enabled: !nudge.enabled })}
+          >
+            {nudge.enabled ? "on" : "off"}
+          </button>
+          {nudgeBlocked && (
+            <span className="label" style={{ opacity: 0.7 }}>
+              right now: quiet — {nudgeBlocked}
+            </span>
+          )}
+        </div>
+
+        <div className="grid gap-3 sm:grid-cols-2">
+          {([
+            ["gapMin", "minutes between nudges", 15, 480],
+            ["maxPerDay", "most per day", 1, 20],
+            ["quietFrom", "quiet from (hour)", 0, 23],
+            ["quietTo", "quiet until (hour)", 0, 23],
+            ["noEntryAfter", "\"nothing logged\" only after (hour)", 0, 23],
+          ] as const).map(([key, label, min, max]) => (
+            <label key={key} className="flex flex-col gap-1">
+              <span className="label">{label}</span>
+              <input
+                type="number"
+                min={min}
+                max={max}
+                value={nudge[key]}
+                onChange={(e) => saveNudge({ [key]: Number(e.target.value) })}
+                className="mono px-3 py-2 text-sm outline-none"
+                style={field}
+              />
+            </label>
+          ))}
+        </div>
+        {nudgeMsg && <p className="label mt-2">{nudgeMsg}</p>}
+        <p className="label mt-3" style={{ whiteSpace: "normal", maxWidth: "58ch", opacity: 0.7 }}>
+          Silence is the default at every gate. Each reminder is raised once,
+          threads at most fortnightly, and nothing at all outside your hours.
+        </p>
       </section>
 
       <section className="panel mb-6 px-5 py-4">

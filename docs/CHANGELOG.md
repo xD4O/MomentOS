@@ -49,6 +49,20 @@ and a hashed three-word phrase to unlock by voice.
   network round trip.
 - The controller is mounted in the root layout so it survives navigation.
 
+**Proactive nudges.** The assistant can raise something unprompted — a
+reminder that has slipped, a day with nothing logged, a thread gone quiet —
+and open a conversation with it rather than firing a notification.
+
+- Silence is the default at every gate. Off unless enabled; nothing outside
+  your quiet hours; a minimum gap between nudges and a daily ceiling; each
+  reminder raised once and threads at most fortnightly.
+- Presence is required, not assumed. A nudge is only raised when someone has
+  been heard recently — delivering one to an empty room wastes it and still
+  spends its place against the daily limit.
+- Never mid-conversation, mid-recording, or while locked.
+- It is handed over as context rather than a scripted line, so it is raised in
+  the assistant's own words and the conversation carries on from there.
+
 **Agent dispatch.** The voice agent can hand a question to a coding agent
 running on the same machine — for anything outside the journal: the web, the
 filesystem, code, or what another agent has been doing — and read the answer
