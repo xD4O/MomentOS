@@ -41,16 +41,76 @@ const NUDGE_POLL_MS = 60_000;
 // its slot against the daily limit.
 const PRESENCE_WINDOW_MS = 15 * 60_000;
 
-function say(text: string) {
+/** Browser voice. Always available, never blocked on a network round trip. */
+function sayLocally(text: string) {
   try {
-    // System announcements use the browser voice, not the paid provider:
-    // instant, free, and it still works with the network down.
     const u = new SpeechSynthesisUtterance(text);
     u.rate = 1.05;
     speechSynthesis.cancel();
     speechSynthesis.speak(u);
   } catch {
     /* no speech synthesis — the status pill still shows the state */
+  }
+}
+
+// Announcements repeat forever, so the audio is fetched once and replayed from
+// memory. The server caches too; this saves even the round trip.
+const voiceCache = new Map<string, string>();
+let current: HTMLAudioElement | null = null;
+
+/**
+ * Speak a system announcement in the configured voice, falling back to the
+ * browser's.
+ *
+ * The fallback is not a nicety. "Locking in 30 seconds" is the warning that
+ * stops you being shut out of your own microphone, so it has to survive an
+ * expired key, a rate limit, or no network at all — and it must never wait on
+ * one to find out.
+ */
+function say(text: string) {
+  const play = (src: string) => {
+    try {
+      current?.pause();
+      const a = new Audio(src);
+      current = a;
+      void a.play().catch(() => sayLocally(text));
+    } catch {
+      sayLocally(text);
+    }
+  };
+
+  const cached = voiceCache.get(text);
+  if (cached) return play(cached);
+
+  // Say it locally first so nothing is ever delayed by synthesis; the fetched
+  // audio is stored for every later occurrence.
+  sayLocally(text);
+  void fetch("/api/announce", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text }),
+  })
+    .then((r) => (r.ok ? r.blob() : null))
+    .then((b) => {
+      if (b) voiceCache.set(text, URL.createObjectURL(b));
+    })
+    .catch(() => {});
+}
+
+/** Warm the phrases the console will need, so the first one is not the robot. */
+function primeVoice(phrases: string[]) {
+  for (const text of phrases) {
+    if (voiceCache.has(text)) continue;
+    void fetch("/api/announce", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text }),
+    })
+      .then((r) => (r.ok ? r.blob() : null))
+      .then((b) => {
+        if (b) voiceCache.set(text, URL.createObjectURL(b));
+      })
+      .catch(() => {});
   }
 }
 
@@ -79,7 +139,20 @@ export default function AlwaysOn() {
   useEffect(() => {
     fetch("/api/alwayson")
       .then((r) => r.json())
-      .then((d: Config) => setCfg(d))
+      .then((d: Config) => {
+        setCfg(d);
+        // Warm the vocabulary now, long before anything needs saying, so even
+        // the first announcement lands in your voice. The server caches the
+        // audio, so this costs one synthesis per phrase for the life of the
+        // install rather than one per page load.
+        if (d?.enabled)
+          primeVoice([
+            "Listening.",
+            "Locked.",
+            "Unlocked. Listening.",
+            `Locking in ${d.warn_s ?? 30} seconds.`,
+          ]);
+      })
       .catch(() => {});
   }, []);
 
