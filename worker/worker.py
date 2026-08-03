@@ -1253,6 +1253,127 @@ def process(conn, model, entry_id, media_uri, kind):
 SUMMARY_CHECK_S = float(os.environ.get("SUMMARY_CHECK_S", "300"))
 
 
+# ── Agent dispatch ────────────────────────────────────────────────────────
+# Questions handed to an external coding agent. These take tens of seconds to
+# minutes, so they never run inline with a request — they are queued in
+# agent_tasks and drained here.
+#
+# The registry mirrors web/src/lib/agents.ts. Argv is a list, never a shell
+# string, so a spoken question cannot become a command.
+AGENT_ARGV = {
+    "claude_code": ["claude", "-p", "{prompt}", "--output-format", "json"],
+    "codex": ["codex", "exec", "{prompt}", "--json",
+              "-s", "read-only", "--skip-git-repo-check"],
+    "hermes": ["hermes", "-z", "{prompt}"],
+}
+AGENT_PARSE = {"claude_code": "claude_json", "codex": "codex_jsonl",
+               "hermes": "text"}
+AGENT_TIMEOUT_S = int(os.environ.get("AGENT_TIMEOUT_S", "300"))
+
+
+def _parse_agent_output(mode: str, out: str) -> tuple[str, float | None, str | None]:
+    """-> (answer, cost_usd, thread_id). Best-effort: a parse failure returns
+    the raw output rather than losing an answer that did arrive."""
+    if mode == "claude_json":
+        try:
+            d = json.loads(out)
+            if d.get("is_error"):
+                raise RuntimeError(str(d.get("result") or "agent reported an error"))
+            return (str(d.get("result") or "").strip(),
+                    d.get("total_cost_usd"), d.get("session_id"))
+        except json.JSONDecodeError:
+            return out.strip(), None, None
+    if mode == "codex_jsonl":
+        answer, thread = "", None
+        for line in out.splitlines():
+            line = line.strip()
+            if not line.startswith("{"):
+                continue
+            try:
+                ev = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if ev.get("type") == "thread.started":
+                thread = ev.get("thread_id")
+            item = ev.get("item") or {}
+            if item.get("type") == "agent_message" and item.get("text"):
+                answer = item["text"]          # last message wins
+        return answer.strip(), None, thread
+    return out.strip(), None, None
+
+
+def claim_agent_task(conn):
+    row = conn.execute(
+        """
+        UPDATE agent_tasks SET status = 'running', started_at = now()
+        WHERE id = (
+          SELECT id FROM agent_tasks WHERE status = 'queued'
+          ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1
+        )
+        RETURNING id, agent, prompt
+        """
+    ).fetchone()
+    conn.commit()
+    return row
+
+
+def run_agent_task(conn, task_id, agent, prompt):
+    argv_tpl = AGENT_ARGV.get(agent)
+    if not argv_tpl:
+        raise RuntimeError(f"unknown agent {agent!r}")
+    argv = [prompt if a == "{prompt}" else a for a in argv_tpl]
+    t0 = time.monotonic()
+    # stdin is closed deliberately: codex exec blocks waiting on it otherwise
+    proc = subprocess.run(
+        argv, capture_output=True, text=True, timeout=AGENT_TIMEOUT_S,
+        stdin=subprocess.DEVNULL, cwd=str(Path(__file__).resolve().parent.parent),
+    )
+    ms = int((time.monotonic() - t0) * 1000)
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout or "").strip()[:1500]
+        raise RuntimeError(f"exit {proc.returncode}: {detail}")
+    answer, cost, thread = _parse_agent_output(
+        AGENT_PARSE.get(agent, "text"), proc.stdout)
+    if not answer:
+        raise RuntimeError("agent returned nothing")
+    conn.execute(
+        """UPDATE agent_tasks
+              SET status='done', result=%s, cost_usd=%s, thread_id=%s,
+                  duration_ms=%s, finished_at=now()
+            WHERE id=%s""",
+        (answer[:20000], cost, thread, ms, task_id),
+    )
+    conn.commit()
+    print(f"[worker] agent {agent} done in {ms}ms ({len(answer)} chars)", flush=True)
+
+
+def drain_agent_tasks(conn):
+    """One dispatch per pass, so a long agent run never blocks indexing."""
+    row = claim_agent_task(conn)
+    if row is None:
+        return False
+    task_id, agent, prompt = row
+    try:
+        run_agent_task(conn, task_id, agent, prompt)
+    except subprocess.TimeoutExpired:
+        conn.rollback()
+        conn.execute(
+            "UPDATE agent_tasks SET status='error', error=%s, finished_at=now() "
+            "WHERE id=%s",
+            (f"timed out after {AGENT_TIMEOUT_S}s", task_id))
+        conn.commit()
+        print(f"[worker] agent {agent} timed out", file=sys.stderr, flush=True)
+    except Exception as e:  # noqa: BLE001 — record and move on
+        conn.rollback()
+        conn.execute(
+            "UPDATE agent_tasks SET status='error', error=%s, finished_at=now() "
+            "WHERE id=%s",
+            (str(e)[:2000], task_id))
+        conn.commit()
+        print(f"[worker] agent {agent} failed: {e}", file=sys.stderr, flush=True)
+    return True
+
+
 # ── Wake-word ASR listener ────────────────────────────────────────────────
 # Always-on listening transcribes a short clip on every burst of speech, so
 # this has to be cheap and warm. A separate tiny model stays resident rather
@@ -1367,6 +1488,17 @@ def main():
                             conn.rollback()
                             print(f"[worker] summary pass failed: {e}",
                                   file=sys.stderr, flush=True)
+                    # Agent dispatches are interactive — somebody is waiting on
+                    # the answer — so they get looked at before the indexing
+                    # queue, which nobody is watching in real time.
+                    try:
+                        if drain_agent_tasks(conn):
+                            continue
+                    except Exception as e:  # noqa: BLE001
+                        conn.rollback()
+                        print(f"[worker] agent pass failed: {e}",
+                              file=sys.stderr, flush=True)
+
                     row = claim_entry(conn)
                     if row is None:
                         time.sleep(POLL_S)

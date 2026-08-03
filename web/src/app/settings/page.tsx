@@ -67,6 +67,36 @@ export default function SettingsPage() {
   const [aoMsg, setAoMsg] = useState<string | null>(null);
   const [aoBusy, setAoBusy] = useState(false);
 
+  // Agents
+  type AgentRow = { id: string; label: string; hint: string; tier: "off" | "ask" };
+  const [agents, setAgents] = useState<AgentRow[]>([]);
+  const [agentMsg, setAgentMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    fetch("/api/agents")
+      .then((r) => r.json())
+      .then((d) => setAgents(d.agents ?? []))
+      .catch(() => {});
+  }, []);
+
+  const toggleAgent = async (id: string, tier: "off" | "ask") => {
+    const res = await fetch("/api/agents", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ agent: id, tier }),
+    });
+    if (!res.ok) {
+      setAgentMsg((await res.json()).error ?? "Could not change that.");
+      return;
+    }
+    setAgents((prev) => prev.map((a) => (a.id === id ? { ...a, tier } : a)));
+    setAgentMsg(
+      tier === "ask"
+        ? "Enabled — the voice agent can now ask it questions."
+        : "Disabled."
+    );
+  };
+
   useEffect(() => {
     fetch("/api/alwayson")
       .then((r) => r.json())
@@ -972,6 +1002,47 @@ export default function SettingsPage() {
             is saved in full either way.
           </p>
         </div>
+      </section>
+
+      <section className="panel mb-6 px-5 py-4">
+        <div className="label mb-3" style={{ color: "var(--amber)" }}>
+          Agents
+        </div>
+        <p className="label mb-3" style={{ whiteSpace: "normal", opacity: 0.7, maxWidth: "58ch" }}>
+          Let the voice agent hand a question to a coding agent on this machine
+          and read the answer back. Each runs read-only, and only the question
+          is sent — never your journal.
+        </p>
+
+        <div className="flex flex-col gap-2">
+          {agents.map((a) => (
+            <div
+              key={a.id}
+              className="flex flex-wrap items-center gap-3 border-t pt-2"
+              style={{ borderColor: "var(--line-dim)" }}
+            >
+              <button
+                className={a.tier === "ask" ? "chip" : "chip dim"}
+                style={{ cursor: "pointer", minWidth: "5.5em" }}
+                onClick={() => toggleAgent(a.id, a.tier === "ask" ? "off" : "ask")}
+              >
+                {a.tier === "ask" ? "on" : "off"}
+              </button>
+              <span className="mono text-sm" style={{ color: "var(--text-bright)" }}>
+                {a.label}
+              </span>
+              <span className="label" style={{ whiteSpace: "normal", opacity: 0.6, flex: "1 1 22ch" }}>
+                {a.hint}
+              </span>
+            </div>
+          ))}
+        </div>
+        {agentMsg && <p className="label mt-3">{agentMsg}</p>}
+        <p className="label mt-3" style={{ whiteSpace: "normal", maxWidth: "58ch", opacity: 0.7 }}>
+          Off by default on purpose. An always-on microphone that can reach a
+          coding agent is a real privilege jump — the voice channel is lower
+          trust than a terminal, and anything within earshot can speak into it.
+        </p>
       </section>
 
       <section className="panel mb-6 px-5 py-4">

@@ -207,6 +207,34 @@ ALTER TABLE entries ADD COLUMN IF NOT EXISTS archived_at timestamptz;
 CREATE INDEX IF NOT EXISTS entries_archived ON entries (user_id, archived_at DESC)
   WHERE archived_at IS NOT NULL AND deleted_at IS NULL;
 
+-- Agent dispatch: questions handed to an external coding agent and answered
+-- asynchronously. A dispatch can take minutes, far longer than a voice tool
+-- call may block, so the request is queued here and the answer is delivered
+-- back into the conversation when it lands.
+CREATE TABLE IF NOT EXISTS agent_tasks (
+  id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id      uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  agent        text NOT NULL,
+  prompt       text NOT NULL,
+  status       text NOT NULL DEFAULT 'queued'
+               CHECK (status IN ('queued','running','done','error','cancelled')),
+  result       text,
+  error        text,
+  cost_usd     real,
+  thread_id    text,          -- provider-side conversation, for follow-ups
+  duration_ms  integer,
+  source       text NOT NULL DEFAULT 'agent'
+               CHECK (source IN ('agent','user')),
+  created_at   timestamptz NOT NULL DEFAULT now(),
+  started_at   timestamptz,
+  finished_at  timestamptz
+);
+-- the worker's claim query: oldest queued first
+CREATE INDEX IF NOT EXISTS agent_tasks_queued
+  ON agent_tasks (created_at) WHERE status = 'queued';
+CREATE INDEX IF NOT EXISTS agent_tasks_recent
+  ON agent_tasks (user_id, created_at DESC);
+
 -- Typed entries: journaling when a camera or a quiet room isn't available.
 -- They carry no media, so the worker's media_uri IS NULL branch already
 -- indexes them without transcription.
