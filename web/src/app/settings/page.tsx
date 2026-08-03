@@ -140,6 +140,24 @@ export default function SettingsPage() {
       body: JSON.stringify(body),
     });
 
+  /**
+   * Save one field as soon as it is set.
+   *
+   * The agents panel writes on click while this one used to wait for a button,
+   * so a typed wake phrase looked saved and vanished on refresh. Nothing here
+   * is destructive enough to need confirming — the unlock phrase is the one
+   * exception and stays behind an explicit save below.
+   */
+  const saveAoField = async (patch: Record<string, unknown>) => {
+    const res = await aoPatch(patch);
+    if (!res.ok) {
+      setAoMsg((await res.json()).error ?? "Save failed.");
+      return false;
+    }
+    setAoMsg("Saved.");
+    return true;
+  };
+
   const saveAlwaysOn = async () => {
     setAoBusy(true);
     setAoMsg(null);
@@ -1144,6 +1162,7 @@ export default function SettingsPage() {
             <input
               value={ao.wake}
               onChange={(e) => setAo({ ...ao, wake: e.target.value })}
+              onBlur={(e) => saveAoField({ wake: e.target.value })}
               placeholder="hey memento"
               className="mono px-3 py-2 text-sm outline-none"
               style={field}
@@ -1171,6 +1190,7 @@ export default function SettingsPage() {
               max={7200}
               value={ao.idle_s}
               onChange={(e) => setAo({ ...ao, idle_s: Number(e.target.value) })}
+              onBlur={(e) => saveAoField({ idleSeconds: Number(e.target.value) })}
               className="mono px-3 py-2 text-sm outline-none"
               style={field}
             />
@@ -1183,6 +1203,7 @@ export default function SettingsPage() {
               max={300}
               value={ao.warn_s}
               onChange={(e) => setAo({ ...ao, warn_s: Number(e.target.value) })}
+              onBlur={(e) => saveAoField({ warnSeconds: Number(e.target.value) })}
               className="mono px-3 py-2 text-sm outline-none"
               style={field}
             />
@@ -1191,7 +1212,7 @@ export default function SettingsPage() {
 
         <div className="mt-3 flex flex-wrap items-center gap-3">
           <button className="btn" onClick={saveAlwaysOn} disabled={aoBusy}>
-            {aoBusy ? "Saving…" : "▸ Save Always-On"}
+            {aoBusy ? "Saving…" : "▸ Set Unlock Phrase"}
           </button>
           <button
             className={ao.enabled ? "chip" : "chip dim"}
