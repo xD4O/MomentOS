@@ -73,10 +73,10 @@ function within(a: string, b: string, max: number): boolean {
 /**
  * Does this token name the assistant?
  *
- * The wake model mishears the product's own name — measured here, "Hey
- * Memento" came back as "Hey, Momento", which an exact matcher rejected and
- * which would have made the wake word simply not work. One edit of slack
- * absorbs that whole family (momento, mementos, memente).
+ * The wake model mishears the assistant's name — measured here, "Hey Memento"
+ * came back as "Hey, Momento", which an exact matcher rejected and which would
+ * have made the wake word simply not work. One edit of slack absorbs that
+ * whole family (momento, mementos, memente).
  *
  * The bound is deliberately 1 and not 2: "moment" sits exactly two edits from
  * "memento", and at that threshold every "give me a moment" in the room would
