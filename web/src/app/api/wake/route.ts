@@ -63,6 +63,12 @@ export async function POST(req: NextRequest) {
   // and a stop command must win over anything conversational in the same clip.
   const stage = String(req.nextUrl.searchParams.get("stage") ?? "armed");
   if (stage === "locked") {
+    // Disarm has to work from behind the lock too — otherwise the only way to
+    // stop a locked-but-listening microphone is to speak the passphrase first,
+    // which is precisely backwards.
+    const cmd = matchCommand(text);
+    if (cmd?.kind === "disarm")
+      return NextResponse.json({ kind: "command", command: cmd });
     const ok = checkPassphrase(text, cfg.phrase_hash);
     return NextResponse.json({ kind: ok ? "unlock" : "none" });
   }

@@ -140,6 +140,13 @@ export default function AlwaysOn() {
   const idleTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const warnedRef = useRef(false);
 
+  /**
+   * disarm() is declared below this, and the compiler rejects reaching a
+   * binding further down — so the handler reads it through a ref that is kept
+   * pointed at the current one.
+   */
+  const disarmRef = useRef<() => void>(() => {});
+
   const setStageBoth = useCallback((s: Stage) => {
     stageRef.current = s;
     setStage(s);
@@ -184,6 +191,11 @@ export default function AlwaysOn() {
         setError(null);
 
         if (s === "locked") {
+          if (d.kind === "command" && d.command?.kind === "disarm") {
+            say("Disarmed.");
+            disarmRef.current();
+            return;
+          }
           if (d.kind === "unlock") {
             warnedRef.current = false;
             lastVoiceRef.current = Date.now();
@@ -197,6 +209,11 @@ export default function AlwaysOn() {
 
         if (d.kind === "command") {
           const c = d.command;
+          if (c.kind === "disarm") {
+            say("Disarmed.");
+            disarmRef.current();
+            return;
+          }
           if (c.kind === "lock") {
             void endHeldSession();
             setStageBoth("locked");
@@ -383,6 +400,10 @@ export default function AlwaysOn() {
     setStageBoth("off");
     setCountdown(null);
   }, [setStageBoth]);
+
+  useEffect(() => {
+    disarmRef.current = disarm;
+  });
 
   useEffect(() => disarm, [disarm]);
 

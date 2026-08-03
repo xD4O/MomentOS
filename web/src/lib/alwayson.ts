@@ -31,6 +31,10 @@ const ACTIONS: Record<string, string[]> = {
   begin: ["begin", "began", "beginning", "start", "started"],
   end: ["end", "and", "ends", "finish", "finished", "stop", "stopped"],
   lock: ["lock", "locked", "log", "lockup", "lock up"],
+  // Matched fuzzily below rather than from this list; kept for the addressed
+  // form ("Memento, disarm"). Imperatives only — "disarming" and "disarmed"
+  // are ordinary adjectives and must not switch off the microphone.
+  disarm: ["disarm", "disarms"],
   cancel: ["cancel", "cancelled", "discard", "scrap"],
 };
 
@@ -45,7 +49,8 @@ export type Command =
   | { kind: "begin"; target: "video" | "audio" | "text" | "entry" }
   | { kind: "end" }
   | { kind: "cancel" }
-  | { kind: "lock" };
+  | { kind: "lock" }
+  | { kind: "disarm" };
 
 function wordsOf(text: string): string[] {
   return normalize(text).split(" ").filter(Boolean);
@@ -112,6 +117,28 @@ function objectAfter(words: string[], i: number): string | null {
  */
 export function matchCommand(text: string, name = "memento"): Command | null {
   const words = wordsOf(text);
+
+  /**
+   * "Disarm" is the one command that does not need the assistant's name.
+   *
+   * Every other command starts something, so requiring the name guards against
+   * a stray sentence acting on your behalf. This one only ever *stops* the
+   * microphone — the worst a false positive can do is switch off something you
+   * wanted on, which you undo with a click. Needing to address the assistant
+   * by name to make it stop listening is the wrong way round.
+   */
+  const flat = normalize(text);
+  // One edit of slack, for the same reason the assistant's name gets it:
+  // measured here, "Disarm" was transcribed "Dissarm". At one edit the only
+  // dictionary neighbour is "disarms", which is wanted anyway. Two would admit
+  // "discard" and "diary" — a cancel command and a journalling word.
+  if (
+    words.some((w) => within(w, "disarm", 1)) ||
+    flat.includes("stand down") ||
+    flat.includes("stop listening")
+  )
+    return { kind: "disarm" };
+
   const nameAt = words.findIndex((w) => nameMatches(w, name));
   if (nameAt === -1) return null;
 
@@ -120,6 +147,7 @@ export function matchCommand(text: string, name = "memento"): Command | null {
     if (!action) continue;
     const obj = objectAfter(words, i + 1);
     if (action === "lock") return { kind: "lock" };
+    if (action === "disarm") return { kind: "disarm" };
     // an action word with no object is just conversation ("memento, and then…")
     if (!obj) continue;
     if (action === "begin")
