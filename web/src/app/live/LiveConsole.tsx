@@ -48,7 +48,7 @@ function exposeDebugHandle(pc: RTCPeerConnection) {
 async function runTool(
   name: string,
   args: Record<string, unknown>,
-  nav?: (view: string) => boolean,
+  nav?: (view: string, raw?: boolean) => boolean,
   onDispatch?: (taskId: string, label: string) => void
 ) {
   try {
@@ -77,6 +77,28 @@ async function runTool(
         agent: d.label ?? d.agent,
         note: "Answer will arrive shortly; acknowledge briefly and continue.",
       };
+    }
+    if (name === "open_entry") {
+      const id = String(args.entryId ?? "");
+      if (!/^[0-9a-f-]{36}$/i.test(id))
+        return { error: "need the entry_id from a search_journal result" };
+      if (!nav) return { error: "navigation unavailable" };
+      const at = Number(args.atSeconds);
+      nav(
+        Number.isFinite(at) && at > 0
+          ? `/entry/${id}?t=${Math.floor(at)}`
+          : `/entry/${id}`,
+        true
+      );
+      return { opened: id };
+    }
+    if (name === "read_calendar") {
+      const res = await fetch("/api/agent/calendar", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ date: args.date ?? null }),
+      });
+      return res.ok ? await res.json() : { error: "calendar unavailable" };
     }
     if (name === "create_pin") {
       const res = await fetch("/api/pins", {
@@ -258,8 +280,10 @@ export default function LiveConsole({ sol }: { sol: number }) {
    * can hand the agent the valid names back instead of failing silently — the
    * model then usually picks the right one on its next turn.
    */
-  const navigate = (view: string): boolean => {
-    const path = viewPath(view);
+  const navigate = (view: string, raw = false): boolean => {
+    // raw: an already-resolved path such as /entry/<id>, which cannot be a
+    // named view because it is per-record
+    const path = raw ? view : viewPath(view);
     if (!path) return false;
     router.push(path);
     return true;
@@ -662,6 +686,10 @@ export default function LiveConsole({ sol }: { sol: number }) {
               JSON.stringify(await runTool("create_pin", args)),
             show_view: async (args: Record<string, unknown>) =>
               JSON.stringify(await runTool("show_view", args, navigate)),
+            open_entry: async (args: Record<string, unknown>) =>
+              JSON.stringify(await runTool("open_entry", args, navigate)),
+            read_calendar: async (args: Record<string, unknown>) =>
+              JSON.stringify(await runTool("read_calendar", args, navigate)),
             ask_agent: async (args: Record<string, unknown>) =>
               JSON.stringify(
                 await runTool("ask_agent", args, navigate, trackDispatch)

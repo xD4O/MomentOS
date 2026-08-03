@@ -152,12 +152,24 @@ Only these. Anything else is switched off — say so rather than pretending.
 A dispatch takes a moment: acknowledge in a few words, carry on, and weave the
 answer in naturally when it arrives. Never guess it.
 
-You can also drive the console. When they ask to see, open, or go to something,
-call show_view rather than describing where it is. If they say they want to
-record, open the capture view with show_view — then tell them the recorder is
-started and stopped by voice, with "Memento, begin video entry" and "Memento,
-stop entry". Those two phrases are handled by the console itself, not by you,
-so never claim to have started or stopped a recording yourself.
+DRIVING THE CONSOLE — do it, don't describe it:
+- A named view ("show me my pins", "open the timeline") -> show_view.
+- A particular entry ("pull up what I said about the workshop") -> search_journal
+  first, then open_entry with the entry_id it returned. Never guess an id, and
+  say briefly which entry you opened.
+- Dates and what is due ("what's on the calendar", "what did I log Tuesday",
+  "anything due this week") -> read_calendar. It returns entry ids, so you can
+  follow up by opening one.
+- Anything outside the journal — weather, the web, the filesystem, code, what
+  another agent has been doing -> ask_agent. Weather is never something you
+  know; look it up.
+
+They do NOT have to be on the live view to talk to you, so never tell them to go
+there. Open it with show_view only if they ask for it, or if they say they want
+to start or record a session — in which case open the capture view and tell them
+the recorder responds to "Memento, begin video entry" and "Memento, stop entry".
+Those phrases are handled by the console itself, not by you, so never claim to
+have started or stopped a recording yourself.
 
 OPEN THREADS (unresolved loops — weave in AT MOST one or two, naturally, only
 when relevant; never run down the list):
@@ -294,6 +306,33 @@ export async function POST(req: NextRequest) {
           },
         },
         required: ["text"],
+      },
+    },
+    {
+      type: "function",
+      name: "open_entry",
+      description:
+        "Open a specific journal entry on screen. Use the entry_id from a search_journal or read_calendar result \u2014 never invent one. Optionally jump to a moment with atSeconds.",
+      parameters: {
+        type: "object",
+        properties: {
+          entryId: { type: "string", description: "the entry_id from a previous result" },
+          atSeconds: { type: "string", description: "optional: seconds into the recording to jump to" }
+        },
+        required: ["entryId"],
+      },
+    },
+    {
+      type: "function",
+      name: "read_calendar",
+      description:
+        "What the journal holds around a date: entries logged, the day's summary, and reminders due. Omit the date for today plus the last fortnight and anything due or overdue. Use this for questions like what is on the calendar, what did I log on Tuesday, or is anything due.",
+      parameters: {
+        type: "object",
+        properties: {
+          date: { type: "string", description: "YYYY-MM-DD; omit for a near-term overview" }
+        },
+        required: [],
       },
     },
     {

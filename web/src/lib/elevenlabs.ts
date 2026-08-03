@@ -268,6 +268,37 @@ const CLIENT_TOOLS = [
   },
   {
     type: "client",
+    name: "open_entry",
+    description:
+      "Open a specific journal entry on screen. Use the entry_id from a search_journal or read_calendar result \u2014 never invent one. Optionally jump to a moment with atSeconds.",
+    expects_response: true,
+    response_timeout_secs: 15,
+    parameters: {
+      type: "object",
+      properties: {
+        entryId: { type: "string", description: "the entry_id from a previous result" },
+        atSeconds: { type: "string", description: "optional: seconds into the recording to jump to" }
+      },
+      required: ["entryId"],
+    },
+  },
+  {
+    type: "client",
+    name: "read_calendar",
+    description:
+      "What the journal holds around a date: entries logged, the day's summary, and reminders due. Omit the date for today plus the last fortnight and anything due or overdue. Use this for questions like what is on the calendar, what did I log on Tuesday, or is anything due.",
+    expects_response: true,
+    response_timeout_secs: 15,
+    parameters: {
+      type: "object",
+      properties: {
+        date: { type: "string", description: "YYYY-MM-DD; omit for a near-term overview" }
+      },
+      required: [],
+    },
+  },
+  {
+    type: "client",
     name: "ask_agent",
     description:
       "Hand a question to a coding agent running on this machine — for anything outside the journal: the web, the filesystem, code, or what another agent has been doing. Returns immediately with a ticket, NOT an answer; say briefly that you're checking, then keep talking. The answer arrives on its own and you will be told. Never invent the answer while waiting.",
