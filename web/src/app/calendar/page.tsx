@@ -108,8 +108,12 @@ export default function CalendarPage() {
     if (!want || !/^\d{4}-\d{2}-\d{2}$/.test(want)) return;
     const d = new Date(want + "T00:00:00");
     if (Number.isNaN(d.valueOf())) return;
+    // Reading the requested day out of the URL — an external value this
+    // component cannot derive, only adopt.
+    /* eslint-disable react-hooks/set-state-in-effect */
     setYear(d.getFullYear());
     setMonth(d.getMonth());
+    /* eslint-enable react-hooks/set-state-in-effect */
     void openDay(want);
   }, [openDay]);
 
