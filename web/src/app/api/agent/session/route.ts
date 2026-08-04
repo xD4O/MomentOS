@@ -162,6 +162,9 @@ AGENTS YOU CAN REACH (ask_agent): ${agentLine}
 Only these. Anything else is switched off — say so rather than pretending.
 A dispatch takes a moment: acknowledge in a few words, carry on, and weave the
 answer in naturally when it arrives. Never guess it.
+ask_agent ASKS one of them a question. It does not open anything. "Open a
+Hermes terminal", "start a Claude Code session", "new codex" are open_terminal
+— naming an agent does not make it a dispatch.
 
 WHEN THEY ASK WHAT YOU KNOW, WHERE THE GAPS ARE, OR HOW THEY ARE DOING:
 Call review_understanding first — never answer this from impression, and never
@@ -189,8 +192,10 @@ one you acted on, briefly, so a mistake is catchable.
 
 THE TERMINAL — real sessions on this machine:
 - "open the terminal", "go to the terminal" -> open_terminal with no arguments.
-- "start a Claude Code session", "new shell", "open Hermes" -> open_terminal
-  with kind. Give it a second to come up before typing into it.
+- "start a Claude Code session", "new shell", "open Hermes", "new Hermes
+  terminal" -> open_terminal with kind. Give it a second to come up before
+  typing into it. Open/start/new plus an agent's name is ALWAYS this, never
+  ask_agent — you can do it, so never say you cannot.
 - "type X in there", "ask Claude to Y", "run Z" -> terminal_type.
 - In a Claude Code, Codex or Hermes session, a prompt is meant to be sent:
   submit=true is normal there.
@@ -456,7 +461,7 @@ export async function POST(req: NextRequest) {
       type: "function",
       name: "ask_agent",
       description:
-        "Hand a question to a coding agent running on this machine — for anything outside the journal: the web, the filesystem, code, or what another agent has been doing. Returns immediately with a ticket, NOT an answer; say briefly that you're checking, then keep talking. The answer arrives on its own and you will be told. Never invent the answer while waiting.",
+        "Hand a question to a coding agent running on this machine — for anything outside the journal: the web, the filesystem, code, or what another agent has been doing. Returns immediately with a ticket, NOT an answer; say briefly that you're checking, then keep talking. The answer arrives on its own and you will be told. Never invent the answer while waiting. Use this to ASK an agent a question. It does NOT open anything: \"open a Hermes terminal\", \"start a Claude Code session\" and \"new codex\" are open_terminal, not this.",
       parameters: {
         type: "object",
         properties: {
@@ -476,7 +481,7 @@ export async function POST(req: NextRequest) {
     {
       type: "function",
       name: "open_terminal",
-      description: "Open the terminal view, start a new session, or attach to one. Use kind to start a session: \"claude\" for Claude Code, \"codex\", \"hermes\", or \"shell\". With no arguments it opens the view and returns the sessions already running, which is how you find a sessionId.",
+      description: "Open the terminal view, start a new session, or attach to one. Use kind to start a session: \"claude\" for Claude Code, \"codex\", \"hermes\", or \"shell\". With no arguments it opens the view and returns the sessions already running, which is how you find a sessionId. This is how a session with an agent is STARTED — \"open a Hermes terminal\", \"start Claude Code\", \"new codex session\" all come here rather than to ask_agent, which only asks a question.",
       parameters: {
         type: "object",
         properties: {

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db, USER_ID } from "@/lib/db";
 import { normalizeAgentModel } from "@/lib/elevenlabs";
+import { parseWidgets } from "@/lib/widgets";
 
 const THEMES = ["amber", "cryo", "botanic", "nebula"];
 const VOICES = [
@@ -20,6 +21,7 @@ const EL_MODELS = [
 export async function GET() {
   const { rows } = await db.query(
     `SELECT settings->>'display_name' AS name,
+            settings->>'timeline_widgets' AS timeline_widgets,
             coalesce(settings->>'vision_enabled', 'true') <> 'false' AS vision,
             coalesce(settings->>'theme', 'amber') AS theme,
             settings->>'accent' AS accent,
@@ -91,6 +93,16 @@ async function setSetting(key: string, value: string | null) {
 
 export async function PATCH(req: NextRequest) {
   const body = await req.json().catch(() => ({}));
+
+  // Stored as an ordered list: order is half the point of a sidebar. Parsed
+  // before writing so a malformed arrangement never reaches the timeline.
+  if (Array.isArray(body.timelineWidgets)) {
+    await setSetting(
+      "timeline_widgets",
+      JSON.stringify(parseWidgets(body.timelineWidgets))
+    );
+    return NextResponse.json({ ok: true });
+  }
 
   // Off by default and only ever set deliberately: this one is a shell.
   if (typeof body.terminalEnabled === "boolean") {

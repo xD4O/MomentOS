@@ -445,6 +445,55 @@ function watchDispatch(taskId: string, label: string) {
   }, 2000);
 }
 
+/**
+ * The handler map both providers hand to the SDK.
+ *
+ * Built once rather than written twice. Every tool here has been declared on
+ * the agent and implemented in runTool, and the map was still hand-maintained
+ * in two places — so `open_terminal` and `terminal_type` were declared,
+ * implemented, and reachable by neither path. The model called them, nothing
+ * answered, and it reported that it could not do the thing it had just been
+ * told it could.
+ *
+ * That is the third bug of this exact shape in this file. A tool added to
+ * TOOLS below is now live on both paths or on neither.
+ */
+const TOOLS: { name: string; nav?: boolean; dispatch?: boolean }[] = [
+  { name: "search_journal" },
+  { name: "create_pin" },
+  { name: "show_view", nav: true },
+  { name: "open_entry", nav: true },
+  { name: "read_calendar", nav: true },
+  { name: "review_understanding" },
+  { name: "log_conversation" },
+  { name: "list_pins" },
+  { name: "update_pin" },
+  { name: "lock_console" },
+  { name: "open_terminal", nav: true },
+  { name: "terminal_type" },
+  { name: "ask_agent", nav: true, dispatch: true },
+];
+
+function clientToolMap(
+  nav: (view: string, raw?: boolean) => boolean,
+  onDispatch: (taskId: string, label: string) => void
+): Record<string, (a: Record<string, unknown>) => Promise<string>> {
+  return Object.fromEntries(
+    TOOLS.map((t) => [
+      t.name,
+      async (a: Record<string, unknown>) =>
+        JSON.stringify(
+          await runTool(
+            t.name,
+            a,
+            t.nav ? nav : undefined,
+            t.dispatch ? onDispatch : undefined
+          )
+        ),
+    ])
+  );
+}
+
 /** Live levels, for anything that wants to visualise the call. */
 export function heldLevels(): { user: number; agent: number } {
   if (!held?.conv) return { user: 0, agent: 0 };
@@ -505,32 +554,7 @@ export async function startHeldSession(opts: {
       conversationToken: session.token,
       connectionType: "webrtc",
       overrides: session.overrides,
-      clientTools: {
-        search_journal: async (a: Record<string, unknown>) =>
-          JSON.stringify(await runTool("search_journal", a)),
-        create_pin: async (a: Record<string, unknown>) =>
-          JSON.stringify(await runTool("create_pin", a)),
-        show_view: async (a: Record<string, unknown>) =>
-          JSON.stringify(await runTool("show_view", a, opts.navigate)),
-        open_entry: async (a: Record<string, unknown>) =>
-          JSON.stringify(await runTool("open_entry", a, opts.navigate)),
-        read_calendar: async (a: Record<string, unknown>) =>
-          JSON.stringify(await runTool("read_calendar", a, opts.navigate)),
-        review_understanding: async (a: Record<string, unknown>) =>
-          JSON.stringify(await runTool("review_understanding", a)),
-        log_conversation: async (a: Record<string, unknown>) =>
-          JSON.stringify(await runTool("log_conversation", a)),
-        list_pins: async (a: Record<string, unknown>) =>
-          JSON.stringify(await runTool("list_pins", a)),
-        update_pin: async (a: Record<string, unknown>) =>
-          JSON.stringify(await runTool("update_pin", a)),
-        lock_console: async (a: Record<string, unknown>) =>
-          JSON.stringify(await runTool("lock_console", a)),
-        ask_agent: async (a: Record<string, unknown>) =>
-          JSON.stringify(
-            await runTool("ask_agent", a, opts.navigate, watchDispatch)
-          ),
-      },
+      clientTools: clientToolMap(opts.navigate, watchDispatch),
       onMessage: ({ message, role }) => {
         if (!message?.trim()) return;
         if (message.startsWith(RELAY)) return; // our own prompt, not a turn
@@ -1135,32 +1159,7 @@ export default function LiveConsole({ sol }: { sol: number }) {
           conversationToken: session.token,
           connectionType: "webrtc",
           overrides: session.overrides,
-          clientTools: {
-            search_journal: async (args: Record<string, unknown>) =>
-              JSON.stringify(await runTool("search_journal", args)),
-            create_pin: async (args: Record<string, unknown>) =>
-              JSON.stringify(await runTool("create_pin", args)),
-            show_view: async (args: Record<string, unknown>) =>
-              JSON.stringify(await runTool("show_view", args, navigate)),
-            open_entry: async (args: Record<string, unknown>) =>
-              JSON.stringify(await runTool("open_entry", args, navigate)),
-            read_calendar: async (args: Record<string, unknown>) =>
-              JSON.stringify(await runTool("read_calendar", args, navigate)),
-            review_understanding: async (args: Record<string, unknown>) =>
-              JSON.stringify(await runTool("review_understanding", args)),
-            log_conversation: async (args: Record<string, unknown>) =>
-              JSON.stringify(await runTool("log_conversation", args)),
-            list_pins: async (args: Record<string, unknown>) =>
-              JSON.stringify(await runTool("list_pins", args)),
-            update_pin: async (args: Record<string, unknown>) =>
-              JSON.stringify(await runTool("update_pin", args)),
-            lock_console: async (args: Record<string, unknown>) =>
-              JSON.stringify(await runTool("lock_console", args)),
-            ask_agent: async (args: Record<string, unknown>) =>
-              JSON.stringify(
-                await runTool("ask_agent", args, navigate, trackDispatch)
-              ),
-          },
+          clientTools: clientToolMap(navigate, trackDispatch),
           onMessage: ({ message, role }) => {
             if (message?.startsWith(RELAY)) return; // our own prompt
             pushTurn(role === "user" ? "user" : "agent", message);

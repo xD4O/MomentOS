@@ -3,12 +3,19 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import About from "@/components/About";
+import {
+  WIDGETS,
+  DEFAULT_WIDGETS,
+  parseWidgets,
+  type WidgetId,
+} from "@/lib/widgets";
 
 export default function SettingsPage() {
   const router = useRouter();
   const [name, setName] = useState("");
   const [nameMsg, setNameMsg] = useState<string | null>(null);
   const [vision, setVision] = useState(true);
+  const [widgets, setWidgets] = useState<WidgetId[]>(DEFAULT_WIDGETS);
   const [theme, setTheme] = useState("amber");
   const [accent, setAccent] = useState("");
   const [accentMsg, setAccentMsg] = useState<string | null>(null);
@@ -217,6 +224,11 @@ export default function SettingsPage() {
       .then((d) => {
         setName(d.name ?? "");
         setVision(d.vision !== false);
+        setWidgets(
+          d.timeline_widgets == null
+            ? DEFAULT_WIDGETS
+            : parseWidgets(d.timeline_widgets)
+        );
         setTheme(d.theme ?? "amber");
         setAccent(d.accent ?? "");
         setSignal(d.signal ?? "");
@@ -582,6 +594,40 @@ export default function SettingsPage() {
     });
     setKeyStatus("using server .env key");
     setVoiceMsg("Key override cleared — back to the server .env key.");
+  };
+
+  /**
+   * Saves on change, like everything else on this page.
+   *
+   * The order is the payload, not a set of flags — moving a panel up is the
+   * same kind of edit as switching one off, and both take effect on the next
+   * timeline load.
+   */
+  const saveWidgets = async (next: WidgetId[]) => {
+    setWidgets(next);
+    await fetch("/api/account", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ timelineWidgets: next }),
+    });
+  };
+
+  const toggleWidget = (id: WidgetId) =>
+    saveWidgets(
+      widgets.includes(id)
+        ? widgets.filter((w) => w !== id)
+        : // switched back on, a panel returns to its place in the default
+          // arrangement rather than to the bottom
+          DEFAULT_WIDGETS.filter((w) => w === id || widgets.includes(w))
+    );
+
+  const moveWidget = (id: WidgetId, delta: number) => {
+    const i = widgets.indexOf(id);
+    const j = i + delta;
+    if (i < 0 || j < 0 || j >= widgets.length) return;
+    const next = [...widgets];
+    [next[i], next[j]] = [next[j], next[i]];
+    void saveWidgets(next);
   };
 
   const toggleVision = async () => {
@@ -1282,6 +1328,61 @@ export default function SettingsPage() {
           Let the indexing pass look at video frames (scene, appearance, energy).
           Runs entirely on the DGX; appears as the Visual Log line on entries.
         </label>
+      </section>
+
+      <section className="panel px-5 py-4">
+        <div className="label mb-3" style={{ color: "var(--amber)" }}>
+          Timeline Widgets
+        </div>
+        <p className="label mb-3" style={{ whiteSpace: "normal" }}>
+          Which panels sit beside the log, and in what order. The top one is the
+          one you actually read.
+        </p>
+        <div className="flex flex-col">
+          {WIDGETS.map((w) => {
+            const on = widgets.includes(w.id);
+            const at = widgets.indexOf(w.id);
+            return (
+              <div key={w.id} className="wdg-row">
+                <label className="wdg-main">
+                  <input
+                    type="checkbox"
+                    checked={on}
+                    onChange={() => toggleWidget(w.id)}
+                    style={{ accentColor: "var(--amber)" }}
+                  />
+                  <span>
+                    <span className="wdg-name">{w.label}</span>
+                    <span className="wdg-note">{w.note}</span>
+                  </span>
+                </label>
+                <span className="wdg-move">
+                  <button
+                    className="wdg-btn"
+                    disabled={!on || at <= 0}
+                    onClick={() => moveWidget(w.id, -1)}
+                    title="Move up"
+                  >
+                    ▲
+                  </button>
+                  <button
+                    className="wdg-btn"
+                    disabled={!on || at < 0 || at >= widgets.length - 1}
+                    onClick={() => moveWidget(w.id, 1)}
+                    title="Move down"
+                  >
+                    ▼
+                  </button>
+                </span>
+              </div>
+            );
+          })}
+        </div>
+        {widgets.length === 0 && (
+          <p className="label mt-3" style={{ color: "var(--amber)", whiteSpace: "normal" }}>
+            All off — the log will run full width.
+          </p>
+        )}
       </section>
 
       <section className="panel px-5 py-4">

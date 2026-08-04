@@ -1700,3 +1700,97 @@ html[data-pulse="smooth"] {
   .term-list { flex-direction: row; overflow-x: auto; }
   .term-tab { flex: 0 0 190px; }
 }
+
+/* ── focus panel ─────────────────────────────────────────────────────────
+   Ranked by pressure, not by date — see components/Focus.tsx for why. The
+   "why" column is fixed-width and leads, so the reasons line up and the panel
+   can be read down that edge alone.                                         */
+.focus { display: flex; flex-direction: column; }
+
+.focus-row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--line-dim);
+  text-decoration: none;
+  transition: background 0.14s;
+}
+.focus-row:last-of-type { border-bottom: 0; }
+.focus-row:hover { background: rgba(127, 212, 232, 0.05); }
+
+.focus-why {
+  flex: none;
+  width: 68px;
+  font-family: var(--font-geist-mono), ui-monospace, monospace;
+  font-size: 0.6rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.focus-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.focus-txt {
+  color: var(--text-bright);
+  font-size: 0.82rem;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.focus-sub {
+  font-family: var(--font-geist-mono), ui-monospace, monospace;
+  font-size: 0.58rem;
+  letter-spacing: 0.06em;
+  color: var(--dim);
+}
+
+.focus-band {
+  padding: 11px 0 5px;
+  margin-top: 3px;
+  border-top: 1px solid var(--line-dim);
+  color: var(--cyan);
+}
+
+.focus-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 9px;
+  border-top: 1px solid var(--line-dim);
+  text-decoration: none;
+}
+.focus-foot:hover .label,
+.focus-foot:hover .focus-arrow { color: var(--text-bright); }
+.focus-arrow { margin-left: auto; color: var(--dim); font-size: 0.7rem; }
+
+/* ── timeline widget arrangement ─────────────────────────────────────── */
+.wdg-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--line-dim);
+}
+.wdg-row:last-child { border-bottom: 0; }
+.wdg-main { display: flex; align-items: flex-start; gap: 10px; flex: 1; cursor: pointer; }
+.wdg-name { display: block; color: var(--text-bright); font-size: 0.85rem; }
+.wdg-note {
+  display: block;
+  font-size: 0.72rem;
+  color: var(--dim);
+  line-height: 1.45;
+  margin-top: 2px;
+}
+.wdg-move { display: flex; flex-direction: column; gap: 2px; flex: none; }
+.wdg-btn {
+  background: none;
+  border: 1px solid var(--line-dim);
+  color: var(--dim);
+  font-size: 0.5rem;
+  line-height: 1;
+  padding: 3px 6px;
+  cursor: pointer;
+}
+.wdg-btn:hover:not(:disabled) { color: var(--amber); border-color: var(--amber-dim); }
+.wdg-btn:disabled { opacity: 0.25; cursor: not-allowed; }

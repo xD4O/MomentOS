@@ -373,7 +373,7 @@ const CLIENT_TOOLS = [
     type: "client",
     name: "ask_agent",
     description:
-      "Hand a question to a coding agent running on this machine — for anything outside the journal: the web, the filesystem, code, or what another agent has been doing. Returns immediately with a ticket, NOT an answer; say briefly that you're checking, then keep talking. The answer arrives on its own and you will be told. Never invent the answer while waiting.",
+      "Hand a question to a coding agent running on this machine — for anything outside the journal: the web, the filesystem, code, or what another agent has been doing. Returns immediately with a ticket, NOT an answer; say briefly that you're checking, then keep talking. The answer arrives on its own and you will be told. Never invent the answer while waiting. Use this to ASK an agent a question. It does NOT open anything: \"open a Hermes terminal\", \"start a Claude Code session\" and \"new codex\" are open_terminal, not this.",
     expects_response: true,
     response_timeout_secs: 15,
     parameters: {
@@ -395,7 +395,7 @@ const CLIENT_TOOLS = [
   {
     type: "client",
     name: "open_terminal",
-    description: "Open the terminal view, start a new session, or attach to one. Use kind to start a session: \"claude\" for Claude Code, \"codex\", \"hermes\", or \"shell\". With no arguments it opens the view and returns the sessions already running, which is how you find a sessionId.",
+    description: "Open the terminal view, start a new session, or attach to one. Use kind to start a session: \"claude\" for Claude Code, \"codex\", \"hermes\", or \"shell\". With no arguments it opens the view and returns the sessions already running, which is how you find a sessionId. This is how a session with an agent is STARTED — \"open a Hermes terminal\", \"start Claude Code\", \"new codex session\" all come here rather than to ask_agent, which only asks a question.",
     expects_response: true,
     response_timeout_secs: 15,
     parameters: {

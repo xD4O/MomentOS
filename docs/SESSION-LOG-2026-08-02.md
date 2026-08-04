@@ -9,11 +9,11 @@ described rather than quoted, since git history is permanent. The unredacted
 copy stays off-repo.
 
 **Repo:** [xD4O/MomentOS](https://github.com/xD4O/MomentOS) — private, `main`,
-tag `v0.01`, 39 commits — 9 inherited from the predecessor repo, 30 from these
+tag `v0.01`, 40 commits — 9 inherited from the predecessor repo, 31 from these
 sessions.
 
-**The second day**, committed as one round: 17 files changed, +654 / −106, plus
-**13 new files** (§19–§25).
+**The second day**, in two rounds: 17 files / +654 / −106 with 13 new files
+(§19–§25), then 7 files / +477 / −165 with 2 new (§26–§28).
 Since the rename commit: **46 files, +6721 / −71, 27 new**.
 The tree lives at `~/Desktop/memento` — the directory name is unchanged on
 purpose (§15).
@@ -757,6 +757,89 @@ started through the tool path, text typed and confirmed sitting unrun at the
 prompt, then submitted and answered. That single test also confirms the
 login-shell PATH fix and that the CLI detects it is inside tmux.
 
+## 26. The focus widget, and two counts that were wrong
+
+Built as designed in §24 — ranked by pressure, not by calendar — and now the
+first panel in the sidebar, because what to do next belongs above the archive.
+
+The data reshaped it during the build. The overdue item and the most-mentioned
+subject of the week turned out to be the same thing, so instead of listing it
+in both bands the dated row **carries its mention count**: one item under two
+pressures rather than two items. The circling band then shows only what is
+*not* already tracked, which is what stops the panel repeating itself.
+
+**Both counts were wrong at first, and only checking them against the database
+found it.**
+
+The mention count read 4 when the subject appears in 3 entries. First cause: the
+subquery summed across every concept whose name matched the pin text, counting
+one entry more than once — fixed with `count(DISTINCT e.id)`. Still 4. Second
+cause, and the better story: the concept **"AI" matches inside "tr*ai*ning"**.
+A two-letter name, plain substring matching, and an unrelated word.
+
+That mattered more than an ordinary off-by-one. The number *is* the panel's
+justification — the whole design rule is that every row says why it is there.
+A focus panel showing a wrong "why" is worse than no panel.
+
+The fix took two attempts. The first used a Postgres regex with escaped
+metacharacters, and the character class contained `${` — which TypeScript read
+as interpolation inside a template literal. **That broke the build and took
+`.next` with it, so the site was down for about a minute.** The second avoids a
+dynamic regex entirely: normalise both sides to space-separated tokens, pad,
+and look for the padded name. Whole-word semantics, nothing to escape.
+
+## 27. A sidebar you can arrange
+
+Which panels sit beside the log, and in what order, from Settings.
+
+Stored as an **ordered list of ids** rather than a set of booleans, because
+order is half the point of a sidebar — whatever is at the top is what actually
+gets read. The timeline renders a lookup over that list instead of a fixed
+sequence of panels.
+
+Two distinctions the parser has to keep straight, both tested:
+
+- **Absent means "never chose"** and gets the default arrangement. An
+  absent-means-nothing-enabled reading would blank the sidebar on every fresh
+  install.
+- **An empty list is a real choice** and leaves the log full width.
+
+Unknown ids are dropped and duplicates collapsed, so a widget removed from the
+code leaves no hole and a bad write cannot render a panel twice. Switching a
+panel back on returns it to its place in the default order rather than to the
+bottom. 8 cases, all passing.
+
+## 28. Why the terminal tools did nothing — the third of its kind
+
+Opening a terminal by voice did not work, and the first explanation was wrong.
+
+There *was* a real collision: the prompt introduces `ask_agent` with the list of
+reachable agents, twice, and both mentions come before the terminal section — so
+"Hermes" pulled hard toward dispatch, and `ask_agent` cannot open anything. That
+was worth fixing and was fixed, in the prompt and in both tool descriptions.
+
+But it was not the cause. **The handlers were never registered with the SDK.**
+`open_terminal` and `terminal_type` were declared on the agent and implemented
+in `runTool`, and the `clientTools` map — hand-maintained in two places — had
+neither. The model called them, nothing answered, and it honestly reported that
+it could not do the thing it had just been told it could.
+
+This is the **third bug of exactly this shape in this one file**: the wake
+producer written without its consumer, `ask_agent` wired without its
+`onDispatch`, and now these two. So the instance was not the thing to fix. There
+is one `TOOLS` table now and both call sites build their map from it — a tool is
+live on both paths or on neither, and cannot be live on one. Parity is checked
+in both directions: 13 declared, 13 handled, nothing missing, nothing orphaned.
+
+Also verified for the first time that Hermes and Codex actually launch, not just
+the shell and Claude Code. All three come up.
+
+The pattern this log keeps recording holds again, and this is its clearest form
+yet: **the code was correct in every place anyone looked.** The tool was
+declared correctly. It was implemented correctly. The prompt described it
+correctly. Nothing connected the second thing to the first, and no type, lint
+rule or build could see the gap.
+
 ---
 
 # Part three — reference
@@ -801,7 +884,7 @@ positive: `S3_ACCESS_KEY=memento` is the MinIO *identifier*, not a secret.
   is the direction that makes it the substrate rather than one more client.
 - ~~**Interactive terminals.**~~ Done — §23. tmux rather than a PTY, and SSE
   rather than a socket, for reasons recorded there.
-- **The focus widget** (§24) — designed against real data, not yet built.
+- ~~**The focus widget**~~ Done — §26.
 - **Overnight reflection** and the **gap-driven interview** — picked, see
   `ROADMAP.md`.
 - **The OpenAI provider cannot host a headless call.** It still needs the live
@@ -841,7 +924,12 @@ a command and echoing the result, **Ctrl-C interrupting and the shell
 recovering**, resize, list, kill, and capture of a dead session returning null.
 Voice control of the terminal end to end: a session created through the tool
 path, typed into without running, then submitted and answered. The kind
-normaliser passes 21 cases against the real module. Auth on the new routes
+normaliser passes 21 cases against the real module. Hermes, Codex and a plain
+shell all confirmed to come up. The widget arrangement parser passes 8 cases.
+Tool parity is checked in both directions — 13 declared, 13 handled, nothing
+missing and nothing orphaned. The focus widget's numbers were checked against
+the database rather than trusted, which is the only reason §26's two counting
+bugs were found. Auth on the new routes
 confirmed by status code rather than by reading the matcher.
 
 The lint baseline is now stated properly: **10 findings across seven files**,
