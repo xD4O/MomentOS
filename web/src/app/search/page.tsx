@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { rl } from "@/lib/reveal";
 
 type Hit = {
   entry_id: string;
@@ -21,11 +22,12 @@ function fmtTime(s: number) {
 }
 
 /** One result, linked to the exact second it was said. */
-function ResultRow({ hit: h }: { hit: Hit }) {
+function ResultRow({ hit: h, i }: { hit: Hit; i: number }) {
   return (
     <Link
       href={`/entry/${h.entry_id}?t=${Math.max(0, Math.floor(h.t_start))}`}
-      className="panel block px-4 py-3 transition-colors hover:border-[var(--line)]"
+      className="rl panel block px-4 py-3 transition-colors hover:border-[var(--line)]"
+      style={rl(i)}
     >
       <span className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
         <span
@@ -164,16 +166,18 @@ export default function SearchPage() {
             {asking ? "Consulting the log…" : "▸ Ask"}
           </button>
           {answer && (
-            <div className="panel px-5 py-4">
-              <p style={{ color: "var(--text-bright)", maxWidth: "68ch" }}>{answer}</p>
+            <div className="reveal panel px-5 py-4" key={answer.slice(0, 40)}>
+              <p className="rl" style={{ color: "var(--text-bright)", maxWidth: "68ch" }}>
+                {answer}
+              </p>
               {sources.length > 0 && (
                 <div className="mt-3 flex flex-wrap gap-2 border-t pt-3" style={{ borderColor: "var(--line-dim)" }}>
-                  {sources.map((s) => (
+                  {sources.map((s, i) => (
                     <Link
                       key={s.n}
                       href={`/entry/${s.entry_id}?t=${s.t}`}
-                      className="chip dim"
-                      style={{ textDecoration: "none" }}
+                      className="rl chip dim"
+                      style={{ textDecoration: "none", ...rl(i + 1) }}
                     >
                       [{s.n}] SOL {String(s.sol).padStart(3, "0")} ·{" "}
                       {(s.title ?? "untitled").slice(0, 28)} ▶
@@ -186,14 +190,18 @@ export default function SearchPage() {
         </div>
       )}
 
-      <div className="mt-5 flex flex-col gap-2" style={{ display: mode === "ask" ? "none" : undefined }}>
+      <div
+        className="reveal mt-5 flex flex-col gap-2"
+        style={{ display: mode === "ask" ? "none" : undefined }}
+        key={`${mode}:${matches.length}:${matches[0]?.entry_id ?? ""}`}
+      >
         {searching && <span className="label pulse">Searching the log…</span>}
         {searched && !searching && matches.length === 0 && (
           <span className="label">No matches on record.</span>
         )}
 
-        {matches.map((h) => (
-          <ResultRow key={`${h.entry_id}:${h.idx}`} hit={h} />
+        {matches.map((h, i) => (
+          <ResultRow key={`${h.entry_id}:${h.idx}`} hit={h} i={i} />
         ))}
       </div>
     </div>

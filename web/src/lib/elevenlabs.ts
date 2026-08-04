@@ -1,3 +1,4 @@
+import { VIEW_LIST } from "@/lib/views";
 import { db, USER_ID } from "@/lib/db";
 
 /**
@@ -393,15 +394,53 @@ const CLIENT_TOOLS = [
   },
   {
     type: "client",
+    name: "open_terminal",
+    description: "Open the terminal view, start a new session, or attach to one. Use kind to start a session: \"claude\" for Claude Code, \"codex\", \"hermes\", or \"shell\". With no arguments it opens the view and returns the sessions already running, which is how you find a sessionId.",
+    expects_response: true,
+    response_timeout_secs: 15,
+    parameters: {
+      type: "object",
+      properties: {
+        kind: {
+          type: "string",
+          description: "claude | codex | hermes | shell — start a new session of this type",
+        },
+        sessionId: { type: "string", description: "attach to an existing session" },
+      },
+    },
+  },
+  {
+    type: "client",
+    name: "terminal_type",
+    description: "Type into a terminal session. Targets the session on screen unless sessionId is given. Set submit true to press Enter as well — in a shell that is the difference between showing a command and running it.",
+    expects_response: true,
+    response_timeout_secs: 10,
+    parameters: {
+      type: "object",
+      properties: {
+        text: { type: "string", description: "exactly what to type" },
+        submit: { type: "boolean", description: "press Enter after typing" },
+        sessionId: { type: "string", description: "which session, if not the one on screen" },
+      },
+      required: ["text"],
+    },
+  },
+  {
+    type: "client",
     name: "show_view",
     description:
-      "Open a view in the console for the journaler. Use it whenever they ask to see, open, go to, or pull up part of the journal, and before answering a question the view itself answers better. Views: live, record, write, timeline, search, calendar, pins, catalog, debriefs, stats, story, starmap, vault, profile, settings.",
+      "Open a view in the console for the journaler. Use it whenever they ask to see, open, go to, or pull up part of the journal, and before answering a question the view itself answers better. Views: " + VIEW_LIST,
     expects_response: true,
     response_timeout_secs: 10,
     parameters: {
       type: "object",
       properties: {
         view: { type: "string", description: "which view to open" },
+        month: {
+          type: "string",
+          description:
+            "Calendar only. Which month to show: \"YYYY-MM\", a month name, or \"previous\"/\"next\" relative to the month already on screen.",
+        },
       },
       required: ["view"],
     },

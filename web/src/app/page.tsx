@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { db, USER_ID } from "@/lib/db";
 import ArchiveOrbit from "@/components/ArchiveOrbit";
+import { rl } from "@/lib/reveal";
 
 export const dynamic = "force-dynamic";
 
@@ -156,9 +157,13 @@ export default async function Timeline() {
             </Link>
           </div>
         ) : (
-          <div className="panel" style={{ padding: "4px 16px 6px" }}>
-            {rows.map((e) => (
-              <Link key={e.id} href={`/entry/${e.id}`} className="rec">
+          <div
+            className="reveal panel"
+            style={{ padding: "4px 16px 6px" }}
+            key={rows[0]?.id ?? "none"}
+          >
+            {rows.map((e, i) => (
+              <Link key={e.id} href={`/entry/${e.id}`} className="rl rec" style={rl(i)}>
                 <span className="rec-tick">
                   <span className="bar" />
                   <span className="rec-sol">{String(e.sol).padStart(3, "0")}</span>
@@ -241,7 +246,11 @@ export default async function Timeline() {
             </div>
           </section>
 
-          <section className="panel" style={{ padding: "14px 16px 16px" }}>
+          <section
+            className="reveal panel"
+            style={{ padding: "14px 16px 16px" }}
+            key={threads[0]?.id ?? "none"}
+          >
             <div className="panel-hd">
               <span className="label">Open threads</span>
               <span className="spacer" />
@@ -253,8 +262,8 @@ export default async function Timeline() {
                 No open loops. The agent opens one when you leave something unfinished.
               </p>
             )}
-            {threads.map((t) => (
-              <Link key={t.id} href="/profile" className="thread">
+            {threads.map((t, i) => (
+              <Link key={t.id} href="/profile" className="rl thread" style={rl(i)}>
                 <span className="top">
                   <span className="nm">{t.title}</span>
                   <span className="ct">{t.age}d</span>
@@ -271,8 +280,13 @@ export default async function Timeline() {
                 >
                   Recurring
                 </div>
-                {concepts.map((c) => (
-                  <Link key={c.id} href={`/catalog/${c.id}`} className="thread">
+                {concepts.map((c, i) => (
+                  <Link
+                    key={c.id}
+                    href={`/catalog/${c.id}`}
+                    className="rl thread"
+                    style={rl(threads.length + i)}
+                  >
                     <span className="top">
                       <span className="nm">{c.name}</span>
                       <span className="ct">{c.n}</span>

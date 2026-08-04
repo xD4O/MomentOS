@@ -92,6 +92,12 @@ async function setSetting(key: string, value: string | null) {
 export async function PATCH(req: NextRequest) {
   const body = await req.json().catch(() => ({}));
 
+  // Off by default and only ever set deliberately: this one is a shell.
+  if (typeof body.terminalEnabled === "boolean") {
+    await setSetting("terminal_enabled", String(body.terminalEnabled));
+    return NextResponse.json({ ok: true });
+  }
+
   if (typeof body.visionEnabled === "boolean") {
     await setSetting("vision_enabled", String(body.visionEnabled));
     return NextResponse.json({ ok: true });

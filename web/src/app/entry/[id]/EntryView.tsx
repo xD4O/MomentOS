@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import HudOverlay from "@/components/HudOverlay";
+import { rl } from "@/lib/reveal";
 
 type Segment = {
   idx: number;
@@ -239,13 +240,13 @@ export default function EntryView({
       )}
 
       {annotations.length > 0 && (
-        <div className="panel mb-4 px-4 py-3">
+        <div className="reveal panel mb-4 px-4 py-3">
           <div className="label mb-2" style={{ color: "var(--amber)" }}>
             Flagged Moments
           </div>
           <ul className="flex flex-col gap-1.5">
-            {annotations.map((a) => (
-              <li key={a.id} className="fact">
+            {annotations.map((a, i) => (
+              <li key={a.id} className="rl fact" style={rl(i)}>
                 <span className="mono" style={{ color: a.source === "agent" ? "var(--amber)" : "var(--cyan)" }}>
                   {ANNOTATION_ICON[a.type] ?? "⚑"}
                 </span>
@@ -321,7 +322,7 @@ export default function EntryView({
           >
             Transcript
           </div>
-          <div className="flex-1 overflow-y-auto">
+          <div className="reveal flex-1 overflow-y-auto">
             {pending && (
               <p className="label pulse px-4 py-6">
                 {entry.status === "transcribing"
@@ -337,9 +338,10 @@ export default function EntryView({
             {segments.map((s, i) => (
               <div
                 key={s.idx}
-                className={`transcript-seg group flex w-full items-baseline px-4 py-2 text-left text-sm ${
+                className={`rl transcript-seg group flex w-full items-baseline px-4 py-2 text-left text-sm ${
                   i === activeIdx ? "active" : ""
                 }`}
+                style={rl(i, 28, 900)}
               >
                 <button
                   ref={i === activeIdx ? activeRef : undefined}

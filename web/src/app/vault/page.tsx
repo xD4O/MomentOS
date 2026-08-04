@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import { rl } from "@/lib/reveal";
 
 type Row = {
   id: string;
@@ -192,12 +193,19 @@ export default function VaultPage() {
           </p>
         </div>
       ) : (
-        <div className="panel" style={{ padding: "4px 16px 6px" }}>
-          {rows.map((e) => (
+        <div
+          className="reveal panel"
+          style={{ padding: "4px 16px 6px" }}
+          key={`${tab}:${rows[0]?.id ?? "none"}`}
+        >
+          {rows.map((e, i) => (
             <div
               key={e.id}
-              className="rec"
-              style={sel.has(e.id) ? { background: "rgba(255,90,95,.07)" } : undefined}
+              className="rl rec"
+              style={{
+                ...(sel.has(e.id) ? { background: "rgba(255,90,95,.07)" } : {}),
+                ...rl(i),
+              }}
             >
               <span className="rec-tick">
                 {tab === "trash" ? (

@@ -1,3 +1,4 @@
+import { VIEW_LIST } from "@/lib/views";
 import { NextRequest, NextResponse } from "next/server";
 import { db, USER_ID } from "@/lib/db";
 import { AGENTS, tiers } from "@/lib/agents";
@@ -185,6 +186,22 @@ REMINDERS: when they say one is done, handled, finished, no longer relevant, or
 should go — call list_pins to get its id, then update_pin. Completing and
 deleting are different: prefer done unless they clearly want it gone. Say which
 one you acted on, briefly, so a mistake is catchable.
+
+THE TERMINAL — real sessions on this machine:
+- "open the terminal", "go to the terminal" -> open_terminal with no arguments.
+- "start a Claude Code session", "new shell", "open Hermes" -> open_terminal
+  with kind. Give it a second to come up before typing into it.
+- "type X in there", "ask Claude to Y", "run Z" -> terminal_type.
+- In a Claude Code, Codex or Hermes session, a prompt is meant to be sent:
+  submit=true is normal there.
+- In a SHELL, do NOT submit unless they actually said to run, execute, send or
+  press enter. Type it so they can read it first, then say what is sitting at
+  the prompt. A misheard command that has already run cannot be taken back.
+- Never invent a command they did not ask for, and never run anything
+  destructive — deleting, overwriting, force-pushing, changing permissions —
+  without them saying it plainly first. Read it back and let them confirm.
+- If the terminal is switched off, say so. It is enabled on the terminal page
+  and you cannot turn it on.
 
 LOCKING AND STOPPING: "lock my page" or "lock the screen" -> lock_console with
 mode=lock. "Turn off the voice agent", "stop listening", "disarm" ->
@@ -458,13 +475,47 @@ export async function POST(req: NextRequest) {
     },
     {
       type: "function",
+      name: "open_terminal",
+      description: "Open the terminal view, start a new session, or attach to one. Use kind to start a session: \"claude\" for Claude Code, \"codex\", \"hermes\", or \"shell\". With no arguments it opens the view and returns the sessions already running, which is how you find a sessionId.",
+      parameters: {
+        type: "object",
+        properties: {
+          kind: {
+            type: "string",
+            description: "claude | codex | hermes | shell — start a new session of this type",
+          },
+          sessionId: { type: "string", description: "attach to an existing session" },
+        },
+      },
+    },
+    {
+      type: "function",
+      name: "terminal_type",
+      description: "Type into a terminal session. Targets the session on screen unless sessionId is given. Set submit true to press Enter as well — in a shell that is the difference between showing a command and running it.",
+      parameters: {
+        type: "object",
+        properties: {
+          text: { type: "string", description: "exactly what to type" },
+          submit: { type: "boolean", description: "press Enter after typing" },
+          sessionId: { type: "string", description: "which session, if not the one on screen" },
+        },
+        required: ["text"],
+      },
+    },
+    {
+      type: "function",
       name: "show_view",
       description:
-        "Open a view in the console for the journaler. Use it whenever they ask to see, open, go to, or pull up part of the journal, and before answering a question the view itself answers better. Views: live, record, write, timeline, search, calendar, pins, catalog, debriefs, stats, story, starmap, vault, profile, settings.",
+        "Open a view in the console for the journaler. Use it whenever they ask to see, open, go to, or pull up part of the journal, and before answering a question the view itself answers better. Views: " + VIEW_LIST,
       parameters: {
         type: "object",
         properties: {
           view: { type: "string", description: "which view to open" },
+          month: {
+            type: "string",
+            description:
+              "Calendar only. Which month to show: \"YYYY-MM\", a month name, or \"previous\"/\"next\" relative to the month already on screen.",
+          },
         },
         required: ["view"],
       },

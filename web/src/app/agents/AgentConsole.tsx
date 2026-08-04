@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { rl } from "@/lib/reveal";
 
 type Task = {
   id: string;
@@ -139,9 +140,13 @@ export default function AgentConsole() {
         <span className="sub">Every dispatch, as it happens</span>
       </div>
 
-      <div className="mb-4 flex flex-wrap items-center gap-3">
-        {agents.map((a) => (
-          <span key={a.id} className={a.tier === "ask" ? "chip" : "chip dim"}>
+      <div className="reveal mb-4 flex flex-wrap items-center gap-3">
+        {agents.map((a, i) => (
+          <span
+            key={a.id}
+            className={a.tier === "ask" ? "rl chip" : "rl chip dim"}
+            style={rl(i)}
+          >
             {a.label} · {a.tier === "ask" ? "on" : "off"}
           </span>
         ))}
@@ -163,7 +168,7 @@ export default function AgentConsole() {
       <section className="panel px-0 py-0" style={{ overflow: "hidden" }}>
         <div
           ref={scrollRef}
-          className="mono text-xs"
+          className="reveal mono text-xs"
           style={{ maxHeight: "62vh", overflowY: "auto" }}
         >
           {tasks.length === 0 && (
@@ -173,7 +178,7 @@ export default function AgentConsole() {
               question about a repo, what another agent has been doing.
             </p>
           )}
-          {tasks.map((t) => {
+          {tasks.map((t, i) => {
             const body = t.status === "error" ? t.error : t.result;
             const liveLog = logs[t.id];
             const isOpen = open.has(t.id);
@@ -181,8 +186,8 @@ export default function AgentConsole() {
             return (
               <div
                 key={t.id}
-                className="border-t px-4 py-2"
-                style={{ borderColor: "var(--line-dim)" }}
+                className="rl border-t px-4 py-2"
+                style={{ borderColor: "var(--line-dim)", ...rl(i) }}
               >
                 <button
                   onClick={() => toggle(t.id)}

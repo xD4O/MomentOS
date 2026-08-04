@@ -5,6 +5,7 @@ import Link from "next/link";
 import { db, USER_ID } from "@/lib/db";
 import { SESSION_COOKIE, verifySession } from "@/lib/authToken";
 import AlwaysOn from "@/components/AlwaysOn";
+import AnswerToast from "@/components/AnswerToast";
 import ModuleRail from "@/components/ModuleRail";
 import MissionClock from "@/components/MissionClock";
 import VoidField from "@/components/VoidField";
@@ -267,6 +268,12 @@ export default async function RootLayout({
           <span>{c.concepts} concepts tracked</span>
           <span>Sol {String(c.sol ?? 0).padStart(3, "0")}</span>
         </footer>
+
+        {/* Outside the header on purpose: .strip carries a backdrop-filter,
+            which makes it the containing block for anything fixed inside it —
+            the toast pinned itself to the strip's top-right corner instead of
+            the viewport's bottom-right. It belongs at body level. */}
+        <AnswerToast />
           </>
         )}
       </body>

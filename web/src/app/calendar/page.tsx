@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { useSearchParams } from "next/navigation";
+import { rl } from "@/lib/reveal";
+import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 
 type DayCell = {
@@ -72,6 +73,7 @@ export default function CalendarPage() {
    * different month did nothing whatsoever.
    */
   const params = useSearchParams();
+  const router = useRouter();
   const [dayEntries, setDayEntries] = useState<DayEntry[]>([]);
   const [report, setReport] = useState<DayReport>(null);
   const [daySol, setDaySol] = useState<number | null>(null);
@@ -136,11 +138,22 @@ export default function CalendarPage() {
     void openDay(want);
   }, [openDay, params]);
 
+  /**
+   * Page the calendar, and say so in the URL.
+   *
+   * The query is the only place the displayed month is legible from outside
+   * this component, and the voice tool has to read it to make sense of "the
+   * previous month". Replace rather than push: paging is not history, and the
+   * day drops away because a month view has no day selected.
+   */
   const nav = (delta: number) => {
     const d = new Date(year, month + delta, 1);
     setYear(d.getFullYear());
     setMonth(d.getMonth());
     setSelected(null);
+    router.replace(`/calendar?month=${monthStr(d.getFullYear(), d.getMonth())}`, {
+      scroll: false,
+    });
   };
 
   const firstDow = new Date(year, month, 1).getDay();
@@ -255,15 +268,15 @@ export default function CalendarPage() {
               </span>
             )}
           </div>
-          <div className="flex-1 px-4 py-3">
+          <div className="reveal day-reveal flex-1 px-4 py-3" key={selected ?? "none"}>
             {!selected && (
               <p className="label">Select a day to open its report.</p>
             )}
             {selected && loadingDay && <p className="label pulse">Retrieving…</p>}
             {selected && !loadingDay && dayPins.length > 0 && (
               <div className="mb-3 border-b pb-2" style={{ borderColor: "var(--line-dim)" }}>
-                {dayPins.map((p) => (
-                  <p key={p.id} className="my-1 text-sm">
+                {dayPins.map((p, i) => (
+                  <p key={p.id} className="rl my-1 text-sm" style={rl(i)}>
                     <span
                       className="mono mr-2 text-xs"
                       style={{
@@ -290,30 +303,47 @@ export default function CalendarPage() {
               </div>
             )}
             {selected && !loadingDay && dayEntries.length === 0 && dayPins.length === 0 && (
-              <p className="label">No entries logged this day.</p>
+              <p className="rl label" style={rl(dayPins.length)}>No entries logged this day.</p>
             )}
             {selected && !loadingDay && dayEntries.length === 0 && dayPins.length > 0 && (
-              <p className="label">No entries logged this day.</p>
+              <p className="rl label" style={rl(dayPins.length)}>No entries logged this day.</p>
             )}
             {selected && !loadingDay && dayEntries.length > 0 && (
               <>
                 {report?.summary ? (
                   <>
-                    {report.mood && <span className="chip cyan mb-2">{report.mood}</span>}
-                    <p className="mt-2 text-sm" style={{ color: "var(--text)" }}>
+                    {report.mood && (
+                      <span className="rl chip cyan mb-2" style={rl(dayPins.length)}>
+                        {report.mood}
+                      </span>
+                    )}
+                    <p
+                      className="rl mt-2 text-sm"
+                      style={{ color: "var(--text)", ...rl(dayPins.length + 1) }}
+                    >
                       {report.summary}
                     </p>
                     {!!report.highlights?.length && (
                       <ul className="mt-3 flex flex-col gap-1">
                         {report.highlights.map((h, i) => (
-                          <li key={i} className="text-sm" style={{ color: "var(--text-bright)" }}>
+                          <li
+                            key={i}
+                            className="rl text-sm"
+                            style={{ color: "var(--text-bright)", ...rl(dayPins.length + 2 + i) }}
+                          >
                             <span className="mono mr-2" style={{ color: "var(--amber)" }}>▸</span>
                             {h}
                           </li>
                         ))}
                       </ul>
                     )}
-                    <p className="label mt-3" style={{ fontSize: ".58rem" }}>
+                    <p
+                      className="rl label mt-3"
+                      style={{
+                        fontSize: ".58rem",
+                        ...rl(dayPins.length + 2 + (report.highlights?.length ?? 0)),
+                      }}
+                    >
                       compiled {report.updated_at}
                     </p>
                   </>
@@ -326,11 +356,14 @@ export default function CalendarPage() {
                 )}
 
                 <div className="mt-4 flex flex-col gap-1.5 border-t pt-3" style={{ borderColor: "var(--line-dim)" }}>
-                  {dayEntries.map((e) => (
+                  {dayEntries.map((e, i) => (
                     <Link
                       key={e.id}
                       href={`/entry/${e.id}`}
-                      className="flex items-center gap-3 px-1 py-1 text-sm transition-colors hover:bg-[var(--panel-2)]"
+                      className="rl flex items-center gap-3 px-1 py-1 text-sm transition-colors hover:bg-[var(--panel-2)]"
+                      style={rl(
+                        dayPins.length + 3 + (report?.highlights?.length ?? 0) + i
+                      )}
                     >
                       <span className="mono text-xs" style={{ color: "var(--dim)" }}>
                         {e.at}

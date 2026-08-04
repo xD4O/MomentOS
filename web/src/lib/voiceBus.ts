@@ -73,55 +73,6 @@ export function onVoiceCommand(fn: (c: VoiceCommand) => void): () => void {
   return () => window.removeEventListener(EVENT, handler);
 }
 
-/** Views the agent may route to by voice. */
-export const VIEWS = {
-  live: "/live",
-  record: "/record",
-  write: "/compose",
-  timeline: "/",
-  search: "/search",
-  calendar: "/calendar",
-  pins: "/pins",
-  catalog: "/catalog",
-  agents: "/agents",
-  debriefs: "/debriefs",
-  stats: "/stats",
-  story: "/story",
-  starmap: "/starmap",
-  vault: "/vault",
-  profile: "/profile",
-  settings: "/settings",
-} as const;
-
-export type ViewName = keyof typeof VIEWS;
-
-/**
- * What people actually say for a view.
- *
- * "agents" collides with the assistant itself — asked for the agents view it
- * would open the live one, reasoning that agents are what you talk to. The
- * aliases settle it, and cover the names the rail uses rather than the route.
- */
-const ALIASES: Record<string, string> = {
-  "agent console": "agents",
-  "agent view": "agents",
-  console: "agents",
-  dispatches: "agents",
-  analysis: "agents",
-  home: "timeline",
-  entries: "timeline",
-  log: "timeline",
-  journal: "timeline",
-  telemetry: "stats",
-  compose: "write",
-  writing: "write",
-  reminders: "pins",
-  conversation: "live",
-  "live session": "live",
-};
-
-export function viewPath(name: string): string | null {
-  const key = String(name ?? "").trim().toLowerCase().replace(/^the /, "");
-  const resolved = ALIASES[key] ?? key;
-  return (VIEWS as Record<string, string>)[resolved] ?? null;
-}
+// The view table lives in ./views so the server can import it too — the tool
+// description handed to the model is derived from it rather than restated.
+export { VIEWS, viewPath, type ViewName } from "@/lib/views";

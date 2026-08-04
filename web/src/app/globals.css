@@ -1440,3 +1440,263 @@ html[data-pulse="smooth"] {
 @media (prefers-reduced-motion: reduce) {
   .voice-halo { animation: none !important; }
 }
+
+/* ── dispatched answers ──────────────────────────────────────────────────
+   The text of an agent's answer, alongside the spoken version. It leaves
+   five seconds after the voice stops, not on a fixed timer — see
+   AnswerToast.tsx for why the level, and not a clock, decides that.
+
+   Centred, because in a corner it went unread. It fades, so it is a moment
+   rather than furniture. No corner brackets on this one: the panel motif is
+   drawn square, and square marks on a rounded pane read as a mistake.       */
+.answer-toast {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  z-index: 60;
+  width: min(540px, calc(100vw - 48px));
+  max-height: 60vh;
+  overflow-y: auto;
+  padding: 18px 20px;
+  cursor: pointer;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 157, 61, 0.26);
+
+  /* fogged glass: a lit top edge, the ground showing through, and enough
+     blur that whatever is behind reads as depth rather than clutter */
+  background: linear-gradient(
+    180deg,
+    rgba(22, 35, 47, 0.58),
+    rgba(11, 19, 28, 0.72)
+  );
+  -webkit-backdrop-filter: blur(22px) saturate(150%);
+  backdrop-filter: blur(22px) saturate(150%);
+  box-shadow:
+    0 24px 64px rgba(0, 0, 0, 0.5),
+    0 0 0 1px rgba(255, 157, 61, 0.05),
+    inset 0 1px 0 rgba(230, 238, 246, 0.08);
+
+  opacity: 0;
+  transform: translate(-50%, calc(-50% + 12px)) scale(0.985);
+  transition: opacity 0.34s ease, transform 0.46s cubic-bezier(0.2, 0.9, 0.3, 1);
+}
+.answer-toast[data-shown="1"] {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
+}
+.answer-toast[data-ok="0"] {
+  border-color: rgba(255, 90, 95, 0.34);
+}
+
+.answer-toast-hd {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.answer-toast-hd .label { color: var(--signal); }
+.answer-toast[data-ok="0"] .answer-toast-hd .label { color: var(--red); }
+.answer-toast-x {
+  margin-left: auto;
+  font-size: 0.65rem;
+  color: var(--dim);
+}
+.answer-toast:hover .answer-toast-x { color: var(--text-bright); }
+
+.answer-toast-body {
+  font-size: 0.92rem;
+  line-height: 1.65;
+  color: var(--text-bright);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  /* legibility over whatever happens to be behind the glass */
+  text-shadow: 0 1px 3px rgba(4, 6, 10, 0.55);
+}
+
+/* each word clears its own fog, in reading order */
+.answer-toast-body .w {
+  display: inline-block;
+  opacity: 0;
+  filter: blur(5px);
+  transform: translateY(5px);
+  transition:
+    opacity 0.44s ease var(--d, 0ms),
+    filter 0.44s ease var(--d, 0ms),
+    transform 0.5s cubic-bezier(0.2, 0.9, 0.3, 1) var(--d, 0ms);
+}
+.answer-toast[data-shown="1"] .answer-toast-body .w {
+  opacity: 1;
+  filter: blur(0);
+  transform: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .answer-toast {
+    transition: opacity 0.2s linear;
+    transform: translate(-50%, -50%);
+  }
+  .answer-toast[data-shown="1"] { transform: translate(-50%, -50%); }
+  /* no per-word stagger, but never leave the text invisible */
+  .answer-toast-body .w {
+    transition: none;
+    opacity: 1;
+    filter: none;
+    transform: none;
+  }
+}
+
+/* ── day report: dealt out a line at a time ──────────────────────────────
+   The report arrives in one response, but reading it is sequential, so it is
+   revealed that way. Each line is uncovered left to right rather than merely
+   faded in — the wipe passes over the words in reading order, which is what
+   makes it read as text arriving instead of a box appearing.
+
+   An animation rather than a transition: with `both` the delay itself holds
+   the line hidden, so there is no from-state to toggle and no frame where
+   everything flashes visible before the cascade starts. Replaying on a new
+   day is handled by keying the container on the date — remounting restarts
+   the animation, which is the one thing a transition could not do here.      */
+@keyframes rl-in {
+  from {
+    opacity: 0;
+    filter: blur(3px);
+    transform: translateY(5px);
+    clip-path: inset(0 100% 0 0);
+  }
+  to {
+    opacity: 1;
+    filter: blur(0);
+    transform: none;
+    clip-path: inset(0 0 0 0);
+  }
+}
+
+.reveal .rl {
+  animation: rl-in 0.52s cubic-bezier(0.22, 0.85, 0.28, 1) both var(--d, 0ms);
+}
+
+/* the panel's own edge, lit briefly as the first line lands */
+@keyframes rl-edge {
+  0% { box-shadow: inset 0 0 0 1px transparent; }
+  30% { box-shadow: inset 0 0 22px -8px var(--amber-dim); }
+  100% { box-shadow: inset 0 0 0 1px transparent; }
+}
+.day-reveal { animation: rl-edge 1.1s ease-out both; }
+
+@media (prefers-reduced-motion: reduce) {
+  /* no wipe and no cascade — but the text must never be left hidden */
+  .reveal .rl,
+  .reveal,
+  .day-reveal { animation: none; }
+}
+
+/* ── terminal ────────────────────────────────────────────────────────────
+   A real session, not a log view. The stage is sized in rows and columns by
+   the fit addon and tmux is told to match, so what wraps here wraps there.   */
+.term-page { padding: 22px 26px 34px; display: flex; flex-direction: column; gap: 14px; }
+.term-page.full {
+  position: fixed;
+  inset: var(--strip-h) 0 0 0;
+  z-index: 45;
+  background: var(--ground);
+  padding: 14px 16px 16px;
+}
+.term-page.full .view-hd { display: none; }
+
+.term-new { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.term-new .spacer { flex: 1; }
+
+.term-shell {
+  display: grid;
+  grid-template-columns: 232px 1fr;
+  gap: 14px;
+  min-height: 0;
+  flex: 1;
+}
+.term-page.full .term-shell { grid-template-columns: 200px 1fr; }
+
+.term-list { display: flex; flex-direction: column; gap: 6px; overflow-y: auto; }
+
+.term-tab {
+  display: flex;
+  align-items: stretch;
+  border: 1px solid var(--line-dim);
+  background: var(--panel);
+  transition: border-color 0.14s, background 0.14s;
+}
+.term-tab:hover { border-color: var(--amber-dim); }
+.term-tab.on { border-color: var(--amber); background: var(--panel-2); }
+
+.term-tab-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  background: none;
+  border: 0;
+  text-align: left;
+  cursor: pointer;
+  color: var(--text);
+  font: inherit;
+}
+.term-tab-main .gx { color: var(--cyan); font-size: 0.75rem; }
+.term-tab.on .term-tab-main .gx { color: var(--amber); }
+.term-tab-main .nm {
+  color: var(--text-bright);
+  font-size: 0.82rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.term-tab-x {
+  flex: none;
+  width: 26px;
+  background: none;
+  border: 0;
+  border-left: 1px solid var(--line-dim);
+  color: var(--dim);
+  cursor: pointer;
+  font-size: 0.7rem;
+}
+.term-tab-x:hover { color: var(--red); background: rgba(255, 90, 95, 0.08); }
+
+.term-stage {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 420px;
+  position: relative;
+  overflow: hidden;
+}
+.term-page.full .term-stage { min-height: 0; }
+
+.term-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--line-dim);
+  flex: none;
+}
+.term-bar .spacer { flex: 1; }
+
+/* xterm sets its own background; this is the padding around the grid */
+.term-host { flex: 1; min-height: 0; padding: 8px 10px; overflow: hidden; }
+.term-host .xterm { height: 100%; }
+.term-host .xterm-viewport { background: transparent !important; }
+
+.term-empty {
+  position: absolute;
+  inset: auto 0 46% 0;
+  text-align: center;
+  pointer-events: none;
+}
+
+@media (max-width: 900px) {
+  .term-shell { grid-template-columns: 1fr; }
+  .term-list { flex-direction: row; overflow-x: auto; }
+  .term-tab { flex: 0 0 190px; }
+}

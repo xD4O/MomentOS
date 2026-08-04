@@ -38,6 +38,7 @@ const GROUPS: { title: string; mods: Mod[] }[] = [
   {
     title: "System",
     mods: [
+      { href: "/terminal", gx: "❯", label: "Terminal" },
       { href: "/profile", gx: "◎", label: "Profile" },
       { href: "/settings", gx: "⚙", label: "Settings" },
       { href: "/login?lock=1", gx: "⎋", label: "Lock" },

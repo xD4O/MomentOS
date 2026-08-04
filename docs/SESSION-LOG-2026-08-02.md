@@ -1,6 +1,6 @@
-# MomentOS — session log, 2 August 2026
+# MomentOS — session log, 2–3 August 2026
 
-Operator notes for one long session. The repo-facing summary lives in
+Operator notes across two sessions. The repo-facing summary lives in
 `CHANGELOG.md`; this is the part that doesn't belong there — host tuning, what
 broke and why, and what changed on the machine outside the working tree.
 
@@ -9,8 +9,11 @@ described rather than quoted, since git history is permanent. The unredacted
 copy stays off-repo.
 
 **Repo:** [xD4O/MomentOS](https://github.com/xD4O/MomentOS) — private, `main`,
-tag `v0.01`, 37 commits — 9 inherited from the predecessor repo, 28 from this
-session. Working tree clean at `e9aaf3c`.
+tag `v0.01`, 39 commits — 9 inherited from the predecessor repo, 30 from these
+sessions.
+
+**The second day**, committed as one round: 17 files changed, +654 / −106, plus
+**13 new files** (§19–§25).
 Since the rename commit: **46 files, +6721 / −71, 27 new**.
 The tree lives at `~/Desktop/memento` — the directory name is unchanged on
 purpose (§15).
@@ -553,6 +556,209 @@ transcription gets 3.6× slower with **no error**. Check with:
 
 ---
 
+# Part two and a half — the second day
+
+## 19. "Agents" still would not open — a drift bug
+
+Three rounds of fixes had gone into this and it still did not work. The router
+was never the problem: `viewPath("agents")` resolved to `/agents` correctly the
+whole time.
+
+The tool description is what enumerates the valid views to the model, and it
+had been **hand-copied from the `VIEWS` table with `agents` dropped**. Exactly
+one omission, duplicated across both providers. The model was never told the
+name was allowed, so it picked something else — which is why the aliases added
+earlier made *"analysis"* and *"agent console"* work while the obvious word
+kept failing.
+
+The list now lives in `lib/views.ts` and both declarations say
+`"Views: " + VIEW_LIST`, derived from the table. A view added to `VIEWS` is
+offered to the model automatically; the two can no longer disagree.
+
+Worth recording as a class of bug rather than an incident: **the failure was a
+copy that fell out of step with its source, and nothing anywhere could have
+caught it.** Types were satisfied, the router was correct, the string was
+well-formed. Only using it found it, three times over.
+
+## 20. Months by voice
+
+Two gaps. Paging the calendar with the arrows changed component state only —
+**the URL never moved** — so nothing outside the component could tell which
+month was displayed, and "the previous month" had nothing to count from. And
+there was no relative navigation at all.
+
+`nav()` now writes the month into the query (`replace`, not `push` — paging is
+not history, and the day drops away because a month view has no day selected).
+`show_view` takes an optional `month`, resolved **client-side against what is
+actually on screen**, because the model cannot see the calendar and would
+otherwise count back from today.
+
+Sixteen cases tested against the real module: `previous` from August → July,
+from January → the previous December, `next` from December → January, bare
+month names picking the nearest instance, and junk returning null. Two of my
+own expectations were wrong before the code was — nearest-month genuinely does
+prefer 2026-03 over 2027-03 when asked in August.
+
+## 21. Dispatched answers, in writing
+
+The answer was already spoken. Speech is gone the moment it lands, and a
+dispatched answer is usually the one thing in a conversation worth reading
+twice — a forecast, a version number, a command.
+
+The toast shows **what the agent actually returned**, not the assistant's
+paraphrase. It leaves five seconds after the *voice* stops rather than on a
+fixed timer, because a two-sentence forecast and a paragraph of build output
+take very different amounts of time to say. There is no reliable
+"finished speaking" event across both providers, so it watches the agent's
+output level — the same signal the console already visualises, so it cannot
+disagree with what is audible. A pause under 900ms does not count as stopping;
+if it never speaks at all it leaves after twelve seconds.
+
+Three placement bugs, all mine, all found by looking at it:
+
+- **Anchored to the header.** I attached it next to `<AlwaysOn />`, which lives
+  inside `.strip` — and `.strip` carries a `backdrop-filter`, which makes it
+  the containing block for anything `position: fixed` inside it. It pinned
+  itself to the header's corner instead of the viewport. It now sits at body
+  level with a comment saying why, because the mistake is an easy one to repeat.
+- **It would have covered the ticker**, which is fixed at the bottom with a
+  lower `z-index`.
+- Then centred on request, which meant folding the centring into the animation
+  — a transform cannot be split.
+
+Rounded to 10px and given a fogged-glass ground: against a console where
+everything else is `border-radius: 0`, ten pixels reads as clearly soft. The
+corner brackets came off — the panel motif is drawn square, and square marks on
+a rounded pane read as a mistake. Words fade up out of their own blur, 16ms
+apart, capped at 620ms so a long answer does not take three seconds to arrive.
+
+## 22. Output that arrives in reading order
+
+The calendar's day report was the first: each line **uncovered left to right**
+rather than faded in, so the wipe passes over the words in reading order. That
+is what makes it read as text arriving instead of a box appearing.
+
+Then applied across timeline, entry, pins, search, vault and agents. One
+generic rule — a container marked `reveal` deals out its `rl` children — with
+the delays in `lib/reveal.ts` so seven files share one step and one cap.
+
+Two decisions worth keeping:
+
+- **Agents is deliberately not keyed.** That list polls every couple of
+  seconds; keying the container would remount it and replay the whole cascade
+  on every poll. Stable row keys mean existing rows sit still while a newly
+  dispatched one animates in on its own.
+- **An animation, not a transition.** With `both` fill the delay itself holds
+  each line hidden, so there is no frame where everything flashes visible
+  first — and remounting via a `key` replays it, which a transition cannot do.
+
+Reduced-motion disables the animation itself rather than only the delay.
+Disabling just the delay would leave every line at `opacity: 0` permanently.
+
+## 23. A terminal that survives you closing the tab
+
+`/terminal` — list, create and attach to Shell, Claude Code, Codex or Hermes
+sessions, typeable, full view.
+
+**tmux is the session store**, not an implementation detail. It already solves
+the hard half: sessions outlive the tab, the reload, and a restart of the web
+process — which is what "saved sessions" has to mean, since a terminal that
+dies on navigation is a log viewer. It also means `tmux attach -t mos-…` from a
+real shell shows exactly what the browser shows.
+
+**The transport had no good option.** The tailnet proxies only `/` to the app,
+the worker's `ThreadingHTTPServer` cannot upgrade, and Next 16 route handlers
+cannot either. So SSE out and POST in, both through Next — which is what keeps
+it behind the same cookie as everything else. Verified: `/terminal` → 307,
+`/api/terminal` → 401.
+
+Keystrokes go as **hex bytes** through `send-keys -H`, which removes the
+key-mapping table entirely: arrows, Ctrl-C, Escape, tab completion and
+multi-byte characters are all just bytes. Input is coalesced onto a 16ms
+boundary, so a burst of typing is one request and a paste is one regardless of
+length. No PTY and no native dependency — tmux owns the terminal and is driven
+from outside with three verbs.
+
+Sessions run under a login shell so the agent CLIs resolve: they live in
+`~/.local/bin`, which a systemd user service does not inherit. When an agent
+exits the pane drops to a shell rather than dying, so whatever it printed on
+the way out survives.
+
+**It is off by default**, and the flag flipped during testing was put back.
+This is the widest capability in the application — the agents are read-only and
+answer questions; this runs anything, as you. A stolen session cookie should
+not also be a shell. The page carries the switch and the reasoning, so enabling
+it is one click.
+
+Two limits: the screen repaints at ~90ms while active and backs off to 500ms
+idle, which is fine for agent work and noticeable in `vim`; and it captures the
+visible pane, so scrollback is tmux's rather than the browser's.
+
+## 24. A list of what might come next
+
+`docs/ROADMAP.md` — candidates, not commitments, ordered by how much each
+depends on something this system has that a hosted product could not copy:
+local hardware sitting idle, a microphone already listening, and a corpus
+belonging to one person.
+
+Picked for the next round: **overnight reflection** (the cluster is idle
+between midnight and morning, and a nightly pass can read the whole corpus
+rather than the top matches) and the **gap-driven interview** (the system
+noticing what it does not know about you, and asking).
+
+Two entries are recorded as *deliberately not doing* — commitment tracking and
+ambient affect analysis — both one degree from the nagging that was already
+removed. The rule they encode: **anything the system does unasked needs a far
+higher bar than anything it does on request.**
+
+A **pressure-ranked focus widget** is queued but unbuilt. The design came out
+of the data rather than from a preference: only a small minority of active pins
+carry a due date, so a calendar-bucketed "this week" panel would render almost
+nothing and read as broken. Ranking by pressure instead surfaced a fact a date
+column hides — the one overdue item was also the most-mentioned subject of the
+past week.
+
+## 25. Driving the terminal by voice
+
+The terminal existed; the assistant could not reach it. Two tools rather than
+three — `open_terminal` called with no arguments both opens the view and
+returns what is running, so finding a session id needs no separate lookup.
+
+| said | done |
+|---|---|
+| "go to the terminal" | opens the view, attaches to the most recent session |
+| "start a Claude Code session" | creates it, routes to `?s=…`, attaches |
+| "new shell", "open Hermes", "codex" | the same, per kind |
+| "type X in there" | types into whatever session is in front |
+| "ask Claude to summarise this" | types **and** sends |
+
+**The safety line is Enter, not typing.** In a Claude Code, Codex or Hermes
+session a prompt is meant to be sent, so submitting is normal there. In a
+**shell it types without running** unless the words run, execute, send or press
+enter were actually said — the command sits at the prompt to be read, and the
+assistant says what is sitting there. A misheard command that has already run
+cannot be taken back. The prompt also forbids inventing a command that was not
+asked for, and requires reading anything destructive back first.
+
+"In there" needed a referent: the terminal page publishes the attached session
+as it attaches, and the tool reads that. Off the terminal page it falls back to
+the most recently active session, which is what someone asking from another
+view almost always means.
+
+The kind normaliser was moved out of the component into `lib/terminalKinds.ts`
+specifically so it could be tested against the real function rather than a copy
+— hand-copying a matcher into a test produced a false failure earlier in this
+log. 21 cases, including the ordering trap worth remembering: **codex has to be
+checked before claude**, because "claude code" contains "code" and a bare
+"code" should mean Claude Code.
+
+Verified against the real thing rather than a mock: a Claude Code session
+started through the tool path, text typed and confirmed sitting unrun at the
+prompt, then submitted and answered. That single test also confirms the
+login-shell PATH fix and that the CLI detects it is inside tmux.
+
+---
+
 # Part three — reference
 
 ## 15. The rename, and why the assistant kept its name
@@ -593,10 +799,11 @@ positive: `S3_ACCESS_KEY=memento` is the MinIO *identifier*, not a secret.
   `codex-reply`. Optimisation, not capability.
 - **MomentOS as an MCP server**, so agents can read and write the journal. This
   is the direction that makes it the substrate rather than one more client.
-- **Interactive terminals.** Output now streams, but these are *dispatched*
-  runs — you can watch, not type. A real PTY layer (tmux + xterm.js) would add
-  interactivity, though there is nothing to type at while agents are
-  fire-and-forget.
+- ~~**Interactive terminals.**~~ Done — §23. tmux rather than a PTY, and SSE
+  rather than a socket, for reasons recorded there.
+- **The focus widget** (§24) — designed against real data, not yet built.
+- **Overnight reflection** and the **gap-driven interview** — picked, see
+  `ROADMAP.md`.
 - **The OpenAI provider cannot host a headless call.** It still needs the live
   view's data-channel plumbing, so waking on that provider sends you there.
 - **Older recordings may still not decode.** The serving fix corrects the
@@ -626,7 +833,26 @@ opening a specific entry, reading and showing a day on the calendar,
 dispatching to Hermes and Claude Code and hearing the answer come back — all
 confirmed aloud, which is where the whole of §9 came from.
 
-**Still unverified.** Spoken recording control end to end — the parked-command
+**Second day, verified against the real thing.** The month resolver: 16 cases
+against the transpiled module, including the reported one — viewing August,
+"the previous month" reaches July. The terminal driver: 18 cases against real
+tmux, covering path traversal and foreign-session ids refused, a shell running
+a command and echoing the result, **Ctrl-C interrupting and the shell
+recovering**, resize, list, kill, and capture of a dead session returning null.
+Voice control of the terminal end to end: a session created through the tool
+path, typed into without running, then submitted and answered. The kind
+normaliser passes 21 cases against the real module. Auth on the new routes
+confirmed by status code rather than by reading the matcher.
+
+The lint baseline is now stated properly: **10 findings across seven files**,
+all pre-existing and unchanged by §19–§25. Earlier entries quoted a narrower
+figure because it counted only the files then being touched.
+
+**Still unverified.** The toast's timing against real speech. Whether the model
+reaches for `show_view`'s `month` argument when spoken to rather than falling
+back to `read_calendar`. The reveal cascade and the xterm end of the terminal
+in a browser — both verified only as shipped code. Spoken recording control end
+to end — the parked-command
 mount race and auto-commit on "stop entry". The proactive nudge handoff.
 Whether the `[relay]` marker keeps injected prompts out of the visible
 transcript on both paths. `lock_console` called mid-conversation — the local
@@ -671,13 +897,15 @@ pass and has been restored to `open`.
 | services | `memento-web`, `memento-worker` active |
 | web | `http://localhost:8742` (use localhost — `getUserMedia` needs a secure context) |
 | worker | wake ASR on `:8745`, both whisper models on GPU |
-| voice provider | ElevenLabs; agent carries all eleven tools, `turn_timeout` 45s |
+| voice provider | ElevenLabs; thirteen tools, `turn_timeout` 45s |
 | always-on | enabled, phrase set; the readout now sits in the header strip |
 | agents | Claude Code and Hermes enabled |
 | conversation logging | **off** — ask for it per conversation |
 | stopping | say **disarm**, or **"lock the page"** — no name needed either way |
 | proactive nudges | **off** |
 | vision | **off** |
+| terminal | **on** — sessions persist in tmux; the voice can open and type |
+| dispatched answers | spoken, and shown centred while the voice runs |
 
 Arm from the readout in the header strip, then "Hey Memento" — the page edges
 glow and you can talk from wherever you are. Proactive nudges are the one thing

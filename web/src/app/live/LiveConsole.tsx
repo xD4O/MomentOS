@@ -4,6 +4,9 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import dynamic from "next/dynamic";
 import { VIEWS, emitVoiceCommand, viewPath } from "@/lib/voiceBus";
+import { resolveMonth } from "@/lib/views";
+import { terminalKind } from "@/lib/terminalKinds";
+import { emitAnswer } from "@/lib/answerBus";
 
 const AvatarLive = dynamic(() => import("@/components/AvatarLive"), {
   ssr: false,
@@ -57,6 +60,19 @@ async function runTool(
     if (name === "show_view") {
       const view = String(args.view ?? "");
       if (!nav) return { error: "navigation unavailable" };
+
+      // "The previous month" is only meaningful against the one on screen, so
+      // the month is resolved here rather than by the model — which cannot see
+      // the calendar and would otherwise be counting back from today.
+      const monthSpec = String(args.month ?? "").trim();
+      if (monthSpec && viewPath(view) === "/calendar") {
+        const month = resolveMonth(monthSpec, displayedMonth());
+        if (!month)
+          return { error: `could not read "${monthSpec}" as a month` };
+        nav(`/calendar?month=${month}`, true);
+        return { shown: "calendar", month };
+      }
+
       return nav(view)
         ? { shown: view }
         : { error: `unknown view "${view}"`, known: Object.keys(VIEWS) };
@@ -145,6 +161,69 @@ async function runTool(
         body: JSON.stringify(body),
       });
       return res.ok ? { updated: action || "rescheduled" } : { error: "update failed" };
+    }
+    if (name === "open_terminal") {
+      const list = await fetch("/api/terminal").then((r) => r.json()).catch(() => null);
+      if (!list || list.enabled === false)
+        return {
+          error: "terminal_off",
+          note: "The terminal is switched off. It has to be enabled on the terminal page first — say so rather than trying again.",
+        };
+
+      const sessions = (list.sessions ?? []) as { id: string; label: string; kind: string }[];
+      const wanted = terminalKind(args.kind);
+
+      if (wanted) {
+        const res = await fetch("/api/terminal", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ kind: wanted }),
+        });
+        const made = await res.json();
+        if (made.error) return { error: made.error };
+        nav?.(`/terminal?s=${made.id}`, true);
+        return {
+          opened: made.id,
+          kind: wanted,
+          note: "Started and on screen. It takes a moment to come up before it will accept typing.",
+        };
+      }
+
+      const target = String(args.sessionId ?? "") || sessions[0]?.id;
+      nav?.(target ? `/terminal?s=${target}` : "/terminal", true);
+      return {
+        shown: "terminal",
+        attached: target ?? null,
+        sessions: sessions.map((x) => ({ id: x.id, label: x.label, kind: x.kind })),
+      };
+    }
+    if (name === "terminal_type") {
+      const text = String(args.text ?? "");
+      if (!text) return { error: "nothing to type" };
+      const id = String(args.sessionId ?? "") || activeTerminal();
+      if (!id)
+        return { error: "no session", note: "Open or start a terminal session first." };
+
+      // Enter is a separate decision from typing. In a shell the difference is
+      // between showing them a command and running it, so the caller has to
+      // ask for it — see the prompt.
+      const submit = args.submit === true;
+      const res = await fetch(`/api/terminal/${id}/input`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ data: submit ? `${text}\r` : text }),
+      });
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        return { error: d.error ?? "could not reach that session" };
+      }
+      return {
+        typed: text,
+        submitted: submit,
+        note: submit
+          ? "Sent."
+          : "Typed but not run — it is sitting at the prompt for them to see.",
+      };
     }
     if (name === "lock_console") {
       const mode = args.mode === "disarm" ? "disarm" : "lock";
@@ -280,6 +359,43 @@ export function closeHeldSession() {
  * assistant requires a user message, and a relayed answer should not end up in
  * the transcript looking like the journaler said it.
  */
+/**
+ * Which terminal session is in front, if any.
+ *
+ * The page publishes it as it attaches, so "type this in there" has something
+ * to mean. Off the terminal page there is no answer and the caller falls back
+ * to whichever session was last active, which is what someone asking from
+ * another view almost always means.
+ */
+function activeTerminal(): string | null {
+  try {
+    if (location.pathname.startsWith("/terminal")) {
+      const q = new URLSearchParams(location.search).get("s");
+      if (q) return q;
+    }
+    return sessionStorage.getItem("momentos_active_terminal");
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Which month the calendar is showing, or null if it is not on screen.
+ *
+ * The calendar keeps this in the URL precisely so it can be read from here:
+ * paging with the arrows rewrites the query, so "go back one more" counts from
+ * where they actually are rather than from today.
+ */
+function displayedMonth(): string | null {
+  try {
+    if (!location.pathname.startsWith("/calendar")) return null;
+    const m = new URLSearchParams(location.search).get("month");
+    return m && /^\d{4}-\d{2}$/.test(m) ? m : null;
+  } catch {
+    return null;
+  }
+}
+
 const RELAY = "[relay]";
 
 const pendingDispatch = new Map<string, string>();
@@ -310,6 +426,18 @@ function watchDispatch(taskId: string, label: string) {
             ? `${RELAY} ${name} answered: ${t.result}\n\nTell me this now, in your own words, briefly.`
             : `${RELAY} ${name} could not answer: ${t.error ?? "unknown error"}. Say so plainly; do not invent an answer.`
         );
+        // Show it as well as say it. The spoken version is the assistant's
+        // paraphrase; this is what the agent actually returned, which is the
+        // half worth reading when it contains a number or a command.
+        emitAnswer({
+          id,
+          agent: name,
+          ok: t.status === "done",
+          text:
+            t.status === "done"
+              ? String(t.result ?? "").trim()
+              : String(t.error ?? "No answer came back."),
+        });
       } catch {
         /* transient — retried next tick */
       }
@@ -719,6 +847,17 @@ export default function LiveConsole({ sol }: { sol: number }) {
               : `${label} could not answer: ${t.error ?? "unknown error"}. Tell the journaler plainly, and do not invent an answer.`
           );
           pushTurn("agent", `[${label}] ${String(t.result ?? t.error ?? "").slice(0, 300)}`);
+          // Same toast as the headless path — the live view has a transcript,
+          // but the answer is worth reading without hunting for it.
+          emitAnswer({
+            id: taskId,
+            agent: label,
+            ok: t.status === "done",
+            text:
+              t.status === "done"
+                ? String(t.result ?? "").trim()
+                : String(t.error ?? "No answer came back."),
+          });
         } catch {
           /* transient — retried on the next tick */
         }

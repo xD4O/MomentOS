@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import { rl } from "@/lib/reveal";
 
 type Pin = {
   id: string;
@@ -57,8 +58,8 @@ export default function PinsPage() {
   const notes = active.filter((p) => !p.due_on);
   const closed = pins.filter((p) => p.status !== "active");
 
-  const Row = ({ p }: { p: Pin }) => (
-    <div className="pin">
+  const Row = ({ p, i }: { p: Pin; i: number }) => (
+    <div className="rl pin" style={rl(i)}>
       <span
         className="gx"
         style={{
@@ -102,7 +103,7 @@ export default function PinsPage() {
   );
 
   return (
-    <div className="stage-pad">
+    <div className="reveal stage-pad" key={`${overdue.length}:${upcoming.length}:${notes.length}`}>
       <div className="view-hd">
         <h1>Pinboard</h1>
         <span className="label">
@@ -136,7 +137,9 @@ export default function PinsPage() {
           <div className="panel-hd alert" style={{ padding: "12px 14px 9px", margin: 0 }}><span className="label">
             Overdue · {overdue.length}
           </span></div>
-          <div className="px-4 py-1">{overdue.map((p) => <Row key={p.id} p={p} />)}</div>
+          <div className="px-4 py-1">
+            {overdue.map((p, i) => <Row key={p.id} p={p} i={i} />)}
+          </div>
         </section>
       )}
 
@@ -146,7 +149,7 @@ export default function PinsPage() {
         </span></div>
         <div className="px-4 py-1">
           {upcoming.length === 0 && <p className="label py-2">Nothing scheduled.</p>}
-          {upcoming.map((p) => <Row key={p.id} p={p} />)}
+          {upcoming.map((p, i) => <Row key={p.id} p={p} i={overdue.length + i} />)}
         </div>
       </section>
 
@@ -156,7 +159,9 @@ export default function PinsPage() {
         </span></div>
         <div className="px-4 py-1">
           {notes.length === 0 && <p className="label py-2">No pinned notes.</p>}
-          {notes.map((p) => <Row key={p.id} p={p} />)}
+          {notes.map((p, i) => (
+            <Row key={p.id} p={p} i={overdue.length + upcoming.length + i} />
+          ))}
         </div>
       </section>
 
