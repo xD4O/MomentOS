@@ -427,6 +427,21 @@ const CLIENT_TOOLS = [
   },
   {
     type: "client",
+    name: "rename_terminal",
+    description: "Rename a terminal session so it is easier to identify. Targets the session on screen unless sessionId is given — use open_terminal with no arguments first if you need the id of a different one.",
+    expects_response: true,
+    response_timeout_secs: 10,
+    parameters: {
+      type: "object",
+      properties: {
+        label: { type: "string", description: "the new name" },
+        sessionId: { type: "string", description: "which session, if not the one on screen" },
+      },
+      required: ["label"],
+    },
+  },
+  {
+    type: "client",
     name: "show_view",
     description:
       "Open a view in the console for the journaler. Use it whenever they ask to see, open, go to, or pull up part of the journal, and before answering a question the view itself answers better. Views: " + VIEW_LIST,

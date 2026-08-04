@@ -197,6 +197,18 @@ async function runTool(
         sessions: sessions.map((x) => ({ id: x.id, label: x.label, kind: x.kind })),
       };
     }
+    if (name === "rename_terminal") {
+      const label = String(args.label ?? "").trim();
+      if (!label) return { error: "need a name" };
+      const id = String(args.sessionId ?? "") || activeTerminal();
+      if (!id) return { error: "no session", note: "Open a terminal session first." };
+      const res = await fetch(`/api/terminal/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ label }),
+      });
+      return res.ok ? { renamed: label } : { error: "could not rename that session" };
+    }
     if (name === "terminal_type") {
       const text = String(args.text ?? "");
       if (!text) return { error: "nothing to type" };
@@ -471,6 +483,7 @@ const TOOLS: { name: string; nav?: boolean; dispatch?: boolean }[] = [
   { name: "lock_console" },
   { name: "open_terminal", nav: true },
   { name: "terminal_type" },
+  { name: "rename_terminal" },
   { name: "ask_agent", nav: true, dispatch: true },
 ];
 

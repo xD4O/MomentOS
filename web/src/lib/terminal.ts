@@ -13,6 +13,13 @@ import { db, USER_ID } from "@/lib/db";
  * from a real shell (`tmux attach -t mos-…`) and see exactly what the browser
  * sees.
  *
+ * Sessions are started inside a transient systemd scope. Without that they
+ * land in this web service's own cgroup, and `systemctl restart memento-web`
+ * — which has KillMode=mixed — SIGKILLs the whole group and destroys every
+ * session. That was measured, not assumed: three sessions before a restart,
+ * zero after. The scope puts the tmux server somewhere the service cannot
+ * take it with it.
+ *
  * There is deliberately no PTY here and no native dependency. tmux owns the
  * terminal; we drive it from outside with three verbs — send bytes, read the
  * screen, resize. Everything goes through spawn() with an argv array and never
@@ -44,9 +51,13 @@ export type Session = {
   rows: number;
 };
 
-function tmux(args: string[], timeoutMs = 5000): Promise<{ ok: boolean; out: string }> {
+function spawned(
+  bin: string,
+  args: string[],
+  timeoutMs = 5000
+): Promise<{ ok: boolean; out: string }> {
   return new Promise((resolve) => {
-    const p = spawn("tmux", args, { stdio: ["ignore", "pipe", "pipe"] });
+    const p = spawn(bin, args, { stdio: ["ignore", "pipe", "pipe"] });
     let out = "";
     let done = false;
     const finish = (ok: boolean) => {
@@ -69,6 +80,9 @@ function tmux(args: string[], timeoutMs = 5000): Promise<{ ok: boolean; out: str
     });
   });
 }
+
+const tmux = (args: string[], timeoutMs = 5000) =>
+  spawned("tmux", args, timeoutMs);
 
 export function validId(id: string): boolean {
   return ID.test(id);
@@ -133,8 +147,23 @@ export async function createSession(
   if (opts.cwd) args.push("-c", opts.cwd);
   args.push("bash", "-lc", script);
 
-  const { ok } = await tmux(args);
-  if (!ok) return { error: "tmux could not start a session" };
+  // Started through systemd-run so the tmux server lives in its own scope
+  // rather than in this service's cgroup — see the note at the top. Only the
+  // first session actually spawns a server; the rest reach it over its socket
+  // and the scope they were launched from falls away harmlessly.
+  const { ok } = await spawned("systemd-run", [
+    "--user",
+    "--scope",
+    "--quiet",
+    "tmux",
+    ...args,
+  ]);
+  if (!ok) {
+    // No systemd-run (a container, another init) — still start the session,
+    // and accept that a restart of this service will take it down.
+    const plain = await tmux(args);
+    if (!plain.ok) return { error: "tmux could not start a session" };
+  }
 
   // Metadata lives in tmux too, so a session is fully self-describing and
   // survives anything that happens to the database.
@@ -163,6 +192,10 @@ export type Screen = {
   cy: number;
   cols: number;
   rows: number;
+  /** How many lines tmux is holding above the visible pane. */
+  history: number;
+  /** How far back this frame is. 0 is live. */
+  offset: number;
 };
 
 /**
@@ -172,28 +205,47 @@ export type Screen = {
  * is what makes full-screen agent UIs work at all — tmux has already done the
  * hard job of interpreting them into a grid.
  */
-export async function capture(id: string): Promise<Screen | null> {
+export async function capture(id: string, offset = 0): Promise<Screen | null> {
   if (!validId(id)) return null;
-  const [pane, meta] = await Promise.all([
-    tmux(["capture-pane", "-p", "-e", "-t", id]),
-    tmux([
-      "display-message",
-      "-p",
-      "-t",
-      id,
-      "#{cursor_x}\t#{cursor_y}\t#{window_width}\t#{window_height}\t#{pane_dead}",
-    ]),
+
+  const meta0 = await tmux([
+    "display-message",
+    "-p",
+    "-t",
+    id,
+    "#{cursor_x}\t#{cursor_y}\t#{window_width}\t#{window_height}\t#{pane_dead}\t#{history_size}",
   ]);
-  if (!pane.ok || !meta.ok) return null;
-  const f = meta.out.trim().split("\t");
+  if (!meta0.ok) return null;
+  const f = meta0.out.trim().split("\t");
+  const rows = Number(f[3]) || 24;
+  const history = Number(f[5]) || 0;
+  const back = Math.min(Math.max(Math.round(offset), 0), history);
+
+  /**
+   * Scrolled frames are a window into tmux's own history, taken with -S/-E
+   * rather than by putting the pane into copy mode. Copy mode is visible state
+   * on the session — anyone attached from a real shell would see the view
+   * jump, and it changes how the running program is fed keys. Reading a window
+   * leaves the pane exactly as it was; `pane_in_mode` stays 0 throughout.
+   */
+  const pane = await tmux(
+    back > 0
+      ? ["capture-pane", "-p", "-e", "-t", id, "-S", `-${back}`, "-E", String(rows - 1 - back)]
+      : ["capture-pane", "-p", "-e", "-t", id]
+  );
+  if (!pane.ok) return null;
   return {
     alive: f[4] !== "1",
     // capture-pane ends with a newline; the trailing empty string is not a row
     lines: pane.out.replace(/\n$/, "").split("\n"),
-    cx: Number(f[0]) || 0,
-    cy: Number(f[1]) || 0,
+    // A scrolled frame has no live cursor to show — parking it at the top
+    // left keeps it out of the middle of history someone is reading.
+    cx: back > 0 ? 0 : Number(f[0]) || 0,
+    cy: back > 0 ? 0 : Number(f[1]) || 0,
     cols: Number(f[2]) || 80,
-    rows: Number(f[3]) || 24,
+    rows,
+    history,
+    offset: back,
   };
 }
 

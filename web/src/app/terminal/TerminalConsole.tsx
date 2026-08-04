@@ -5,6 +5,7 @@ import { useSearchParams } from "next/navigation";
 import type { Terminal } from "@xterm/xterm";
 import type { FitAddon } from "@xterm/addon-fit";
 import { rl } from "@/lib/reveal";
+import { buildFrame } from "@/lib/screenFrame";
 import "@xterm/xterm/css/xterm.css";
 
 type Kind = "shell" | "claude" | "codex" | "hermes";
@@ -25,6 +26,8 @@ type Screen = {
   cy: number;
   cols: number;
   rows: number;
+  history: number;
+  offset: number;
 };
 
 const KIND_GX: Record<Kind, string> = {
@@ -60,6 +63,17 @@ export default function TerminalConsole() {
   const flushTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const activeRef = useRef<string | null>(null);
   const params = useSearchParams();
+  /** How far above the live screen the view is sitting. 0 is live. */
+  const [scroll, setScroll] = useState(0);
+  const scrollRef = useRef(0);
+  const historyRef = useRef(0);
+  /**
+   * attach and scrollTo each need the other. Declared here, above both, so the
+   * closures that read them are not reaching for a binding that does not exist
+   * yet — the compiler rules in this project reject that outright.
+   */
+  const attachRef = useRef<((id: string) => Promise<void>) | null>(null);
+  const scrollToRef = useRef<((n: number) => Promise<void>) | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -110,10 +124,15 @@ export default function TerminalConsole() {
     async (id: string) => {
       activeRef.current = id;
       setActive(id);
+      scrollRef.current = 0;
+      setScroll(0);
       // Published so "type this in there" has something to mean — the voice
       // tools read it rather than guessing at the most recent session.
       try {
         sessionStorage.setItem("momentos_active_terminal", id);
+        // localStorage as well, so a reload — or coming back tomorrow —
+        // reopens what you were looking at rather than an empty stage.
+        localStorage.setItem("momentos_last_terminal", id);
       } catch {
         /* private mode — the tools fall back to the most recent session */
       }
@@ -155,6 +174,12 @@ export default function TerminalConsole() {
         term.loadAddon(fit);
         term.open(host);
         term.onData((d) => {
+          // Typing returns you to the bottom, the way every terminal does —
+          // otherwise keystrokes vanish into a session you cannot see.
+          if (scrollRef.current > 0) {
+            void scrollToRef.current?.(0);
+            return;
+          }
           outbox.current += d;
           if (!flushTimer.current) flushTimer.current = setTimeout(flush, 16);
         });
@@ -173,13 +198,18 @@ export default function TerminalConsole() {
         const s: Screen = JSON.parse((e as MessageEvent).data);
         const t = termRef.current;
         if (!t) return;
-        // A whole frame: home, then each row cleared to its end so nothing from
-        // a longer previous line survives underneath. Cursor last, since tmux
-        // reports where it belongs and the repaint has just moved ours.
-        let out = "\x1b[?25l\x1b[H";
-        for (const line of s.lines) out += `${line}\x1b[K\r\n`;
-        out += `\x1b[J\x1b[${s.cy + 1};${s.cx + 1}H\x1b[?25h`;
-        t.write(out);
+        // Keep the emulator's grid the same shape as the frame. Without this
+        // a mismatch wraps every long line in the wrong place, which reads as
+        // the terminal being broken rather than as a size disagreement.
+        if (t.cols !== s.cols || t.rows !== s.rows) {
+          try {
+            t.resize(s.cols, s.rows);
+          } catch {
+            /* xterm refuses absurd sizes; the next frame tries again */
+          }
+        }
+        historyRef.current = s.history;
+        t.write(buildFrame(s));
         setStatus(s.alive ? "" : "process exited — the shell is still here");
       });
 
@@ -194,6 +224,41 @@ export default function TerminalConsole() {
       es.onerror = () => setStatus("stream interrupted — retrying");
     },
     [flush, load]
+  );
+
+  /**
+   * Move the view up into tmux's history, or back down to live.
+   *
+   * While scrolled the live stream is closed: the session keeps producing
+   * output at the bottom, and having the page yank you back to it mid-read is
+   * the thing that makes web terminals unusable. Returning to 0 reopens it.
+   */
+  const scrollTo = useCallback(
+    async (next: number) => {
+      const id = activeRef.current;
+      if (!id) return;
+      const want = Math.min(Math.max(next, 0), historyRef.current);
+      if (want === scrollRef.current) return;
+      scrollRef.current = want;
+      setScroll(want);
+
+      if (want === 0) {
+        void attachRef.current?.(id);
+        return;
+      }
+      esRef.current?.close();
+      esRef.current = null;
+      try {
+        const res = await fetch(`/api/terminal/${id}/history?offset=${want}`);
+        if (!res.ok) return;
+        const s: Screen = await res.json();
+        historyRef.current = s.history;
+        termRef.current?.write(buildFrame(s));
+      } catch {
+        /* transient — the next wheel tick tries again */
+      }
+    },
+    []
   );
 
   /** Match tmux's geometry to the window actually displaying it. */
@@ -214,6 +279,13 @@ export default function TerminalConsole() {
     }).catch(() => {});
   }, []);
 
+  // attach and scrollTo need each other; the ref breaks the cycle without
+  // reordering the declarations, which the compiler rules object to.
+  useEffect(() => {
+    attachRef.current = attach;
+    scrollToRef.current = scrollTo;
+  }, [attach, scrollTo]);
+
   useEffect(() => {
     const on = () => syncSize();
     window.addEventListener("resize", on);
@@ -231,8 +303,23 @@ export default function TerminalConsole() {
    * here, and the page picks up where the tool left off. Guarded on the id
    * actually existing, so a stale link does not sit on a dead stream.
    */
+  /**
+   * Come back to what you were looking at.
+   *
+   * `?s=` wins when the assistant has handed a session over; otherwise the
+   * last one attached from this browser, if it is still running. Both are
+   * ignored once something is attached, so this never steals focus mid-use.
+   */
   useEffect(() => {
-    const want = params.get("s");
+    const want =
+      params.get("s") ||
+      (() => {
+        try {
+          return localStorage.getItem("momentos_last_terminal");
+        } catch {
+          return null;
+        }
+      })();
     if (!want || want === activeRef.current) return;
     if (!sessions.some((x) => x.id === want)) return;
     // Off a timer for the same reason as the initial load: attaching sets
@@ -375,7 +462,7 @@ export default function TerminalConsole() {
                 <span className="gx">{KIND_GX[s.kind] ?? "❯"}</span>
                 <span className="nm">{s.label}</span>
                 <span className="label">
-                  {s.cols}×{s.rows} · {ago(s.lastActivity)}
+                  {s.id.slice(-8)} · {s.cols}×{s.rows} · {ago(s.lastActivity)}
                 </span>
               </button>
               <button
@@ -394,7 +481,26 @@ export default function TerminalConsole() {
             <span className="label">
               {active ? sessions.find((s) => s.id === active)?.label : "No session"}
             </span>
+            {active && (
+              <span
+                className="label mono"
+                style={{ color: "var(--dim)" }}
+                title="tmux session name — attach from a real shell with: tmux attach -t <name>"
+              >
+                {active}
+              </span>
+            )}
             <span className="spacer" />
+            {scroll > 0 && (
+              <button
+                className="chip cyan"
+                style={{ cursor: "pointer", background: "none" }}
+                onClick={() => void scrollTo(0)}
+                title="Back to the live screen"
+              >
+                ↑ {scroll} back · jump to live ↓
+              </button>
+            )}
             {status && (
               <span className="label" style={{ color: "var(--amber)" }}>
                 {status}
@@ -405,6 +511,12 @@ export default function TerminalConsole() {
             ref={hostRef}
             className="term-host"
             onClick={() => termRef.current?.focus()}
+            onWheel={(e) => {
+              if (!activeRef.current) return;
+              // three lines a notch, the usual step
+              const step = e.deltaY < 0 ? 3 : -3;
+              void scrollTo(scrollRef.current + step);
+            }}
           />
           {!active && (
             <p className="label term-empty">

@@ -9,11 +9,12 @@ described rather than quoted, since git history is permanent. The unredacted
 copy stays off-repo.
 
 **Repo:** [xD4O/MomentOS](https://github.com/xD4O/MomentOS) — private, `main`,
-tag `v0.01`, 40 commits — 9 inherited from the predecessor repo, 31 from these
+tag `v0.01`, 41 commits — 9 inherited from the predecessor repo, 32 from these
 sessions.
 
-**The second day**, in two rounds: 17 files / +654 / −106 with 13 new files
-(§19–§25), then 7 files / +477 / −165 with 2 new (§26–§28).
+**The second day**, in three rounds: 17 files / +654 / −106 with 13 new files
+(§19–§25), 7 files / +477 / −165 with 2 new (§26–§28), then 5 files / +235 /
+−28 with 2 new (§29–§31).
 Since the rename commit: **46 files, +6721 / −71, 27 new**.
 The tree lives at `~/Desktop/memento` — the directory name is unchanged on
 purpose (§15).
@@ -661,8 +662,8 @@ Disabling just the delay would leave every line at `opacity: 0` permanently.
 sessions, typeable, full view.
 
 **tmux is the session store**, not an implementation detail. It already solves
-the hard half: sessions outlive the tab, the reload, and a restart of the web
-process — which is what "saved sessions" has to mean, since a terminal that
+the hard half: sessions outlive the tab and the reload. Surviving a restart of
+the web service took a second fix and did not work as first written — §29 — which is what "saved sessions" has to mean, since a terminal that
 dies on navigation is a log viewer. It also means `tmux attach -t mos-…` from a
 real shell shows exactly what the browser shows.
 
@@ -840,6 +841,79 @@ declared correctly. It was implemented correctly. The prompt described it
 correctly. Nothing connected the second thing to the first, and no type, lint
 rule or build could see the gap.
 
+## 29. Sessions were not persisting, and §23 said they were
+
+The claim in §23 — that sessions survive a restart of the web process — was
+**false when written**. What had been verified was that tmux holds sessions
+across a page reload. The stronger claim was never tested, and it was wrong.
+
+The tmux server was being started as a child of the web service, so it lived in
+`memento-web.service`'s cgroup. That unit is `KillMode=mixed`: on stop, systemd
+SIGTERMs the main process and then SIGKILLs the entire group. Every restart
+took the tmux server with it. Measured plainly — three sessions before, zero
+after.
+
+Sessions are now started through `systemd-run --user --scope`, which puts the
+server in its own transient scope where the service cannot reach it. Verified
+across two consecutive restarts: two sessions before, two after, two after
+again. Lingering is already enabled for this account, so the scopes also
+survive logging out. If `systemd-run` is ever unavailable it falls back to
+plain tmux rather than refusing to start a session.
+
+Alongside it: each session shows its short id and the attached one shows its
+full tmux name, with the `tmux attach -t …` command in the tooltip; the last
+session attached is remembered so a reload reopens it rather than an empty
+stage; and `rename_terminal` lets the assistant relabel one by voice — the
+label is a tmux session option, so it outlives everything the session does.
+
+## 30. Every keystroke looked like a newline
+
+Reported from use, and immediately obvious once looked at: the repaint wrote a
+line break after **every** row, including the last. On the bottom row there is
+nowhere below to go, so that final break scrolled the viewport — and since a
+repaint follows every keypress, the screen crept down one line per key.
+
+Against a real 32-row capture: 32 rows produced 32 breaks where 31 is correct,
+one extra scroll per frame.
+
+A second cause with the same symptom: if the emulator's grid did not match
+tmux's, writing tmux's rows into a smaller grid scrolled the difference. That
+happened on every first attach — xterm at its 80×24 default while tmux was
+120×32, eight lines of scroll per frame. Each frame now resizes the emulator to
+match what it carries, so the two cannot disagree.
+
+The frame builder moved into `lib/screenFrame.ts` to be testable. That is the
+point of the change as much as the fix is: **this is a bug that can only be
+seen**, and it had already shipped once inside a round reported as verified.
+What had actually been tested was the driver — bytes in, screen out, all true.
+Turning those screens into terminal output was never exercised, because it only
+exists in a browser. 10 cases now, including the regression itself.
+
+## 31. Scrolling back
+
+The rendered terminal could show only the visible pane; tmux held the history
+and the browser could not reach it.
+
+Wheel up now moves the view into that history, three lines a notch, with a chip
+in the bar giving the depth and the way back. Typing also returns to live, the
+way every terminal behaves — keystrokes disappearing into a session you cannot
+see is worse than losing your place.
+
+While scrolled the live stream is closed. That is the detail that decides
+whether a web terminal is usable: the session keeps producing output at the
+bottom, and a page that yanks you back to it mid-read is not readable.
+
+**It reads a window rather than entering copy mode.** Driving `tmux copy-mode`
+and mirroring the result would have been fewer moving parts, but copy mode is
+visible state on the session — anyone attached from a real shell would see the
+view jump, and it changes how the running program is fed keys. `capture-pane`
+with `-S`/`-E` reads a window and leaves the pane exactly as it was;
+`pane_in_mode` stays 0 before and after, which was checked rather than assumed.
+
+Tested against a session with 80 lines of output: the live frame carries the
+newest rows, a frame 40 back carries none of them, both are the same height,
+and an absurd offset clamps to the history depth. 7 cases.
+
 ---
 
 # Part three — reference
@@ -922,6 +996,11 @@ against the transpiled module, including the reported one — viewing August,
 tmux, covering path traversal and foreign-session ids refused, a shell running
 a command and echoing the result, **Ctrl-C interrupting and the shell
 recovering**, resize, list, kill, and capture of a dead session returning null.
+Session persistence across a service restart is now verified rather than
+asserted — see §29 for the correction, which is the only outright false claim
+this log has had to withdraw. Scrollback windowing passes 7 cases against a
+real session, and the frame builder 10.
+
 Voice control of the terminal end to end: a session created through the tool
 path, typed into without running, then submitted and answered. The kind
 normaliser passes 21 cases against the real module. Hermes, Codex and a plain
@@ -985,14 +1064,14 @@ pass and has been restored to `open`.
 | services | `memento-web`, `memento-worker` active |
 | web | `http://localhost:8742` (use localhost — `getUserMedia` needs a secure context) |
 | worker | wake ASR on `:8745`, both whisper models on GPU |
-| voice provider | ElevenLabs; thirteen tools, `turn_timeout` 45s |
+| voice provider | ElevenLabs; fourteen tools, `turn_timeout` 45s |
 | always-on | enabled, phrase set; the readout now sits in the header strip |
 | agents | Claude Code and Hermes enabled |
 | conversation logging | **off** — ask for it per conversation |
 | stopping | say **disarm**, or **"lock the page"** — no name needed either way |
 | proactive nudges | **off** |
 | vision | **off** |
-| terminal | **on** — sessions persist in tmux; the voice can open and type |
+| terminal | **on** — sessions survive restarts, scroll back, and can be renamed by voice |
 | dispatched answers | spoken, and shown centred while the voice runs |
 
 Arm from the readout in the header strip, then "Hey Memento" — the page edges

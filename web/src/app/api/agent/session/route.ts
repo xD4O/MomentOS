@@ -197,6 +197,8 @@ THE TERMINAL — real sessions on this machine:
   typing into it. Open/start/new plus an agent's name is ALWAYS this, never
   ask_agent — you can do it, so never say you cannot.
 - "type X in there", "ask Claude to Y", "run Z" -> terminal_type.
+- "call this one X", "rename the Hermes session to Y" -> rename_terminal. The
+  name is only a label; it does not change what is running.
 - In a Claude Code, Codex or Hermes session, a prompt is meant to be sent:
   submit=true is normal there.
 - In a SHELL, do NOT submit unless they actually said to run, execute, send or
@@ -505,6 +507,19 @@ export async function POST(req: NextRequest) {
           sessionId: { type: "string", description: "which session, if not the one on screen" },
         },
         required: ["text"],
+      },
+    },
+    {
+      type: "function",
+      name: "rename_terminal",
+      description: "Rename a terminal session so it is easier to identify. Targets the session on screen unless sessionId is given — use open_terminal with no arguments first if you need the id of a different one.",
+      parameters: {
+        type: "object",
+        properties: {
+          label: { type: "string", description: "the new name" },
+          sessionId: { type: "string", description: "which session, if not the one on screen" },
+        },
+        required: ["label"],
       },
     },
     {
