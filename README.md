@@ -6,8 +6,9 @@ logged. Every entry is transcribed, embedded, summarized, and cross-linked, so
 the archive answers questions instead of just storing them.
 
 Runs entirely on your own hardware. Transcription, embeddings, concept
-extraction, reflection, vision, and day/week reports are all local models; the
-only optional cloud call is the realtime voice session.
+extraction, reflection, vision, wake-word detection, and day/week reports are
+all local models; the only optional cloud call is the realtime voice session
+(OpenAI Realtime or ElevenLabs).
 
 ![version](https://img.shields.io/badge/version-0.01-e8a33d?style=flat-square)
 ![stack](https://img.shields.io/badge/Next.js-16-0b7285?style=flat-square)
@@ -94,7 +95,9 @@ destroying it; purging is explicit, separate, and irreversible by design.
 
 **Capture**
 - Video and audio log entries from the browser, or import existing media files.
-- Full-duplex voice sessions with an agent briefed on your recent history.
+- Written entries at `/compose` when talking isn't practical.
+- Full-duplex voice sessions with an agent briefed on your recent history —
+  on `/live`, or from any page once always-on listening is armed.
 - Time capsules — seal an entry until a future delivery date.
 
 **Understand**
@@ -114,6 +117,14 @@ destroying it; purging is explicit, separate, and irreversible by design.
 - Threads: unresolved loops the agent carries between sessions.
 - Rapport profile: goals, values, people, preferences, sensitivities, context.
 - Life Story: 24 topics across 9 chapters, checked off as you tell them.
+- A focus widget that ranks what needs attention, and says why each row is there.
+- Proactive nudges — opt-in, and gated so that silence is the default.
+
+**Act**
+- Hand a question to a local coding agent (Claude Code, Codex, Hermes) by voice
+  and hear the answer when it lands.
+- A browser terminal backed by tmux, which the assistant can open and type into.
+- Voice control of the console itself: navigate, record, lock, disarm.
 
 **Report**
 - Day reports, weekly debriefs with narrated recap videos, morning briefings,
@@ -126,11 +137,13 @@ destroying it; purging is explicit, separate, and irreversible by design.
 | Component | What it is |
 | --- | --- |
 | `web/` | Next.js 16 app — Mission Log console UI and all API routes. Port **8742** |
-| `worker/worker.py` | Python pipeline polling Postgres: transcription, embeddings, LLM extraction, reflection, vision, day/week reports, capsule delivery, recap videos |
+| `worker/worker.py` | Python pipeline polling Postgres: transcription, embeddings, LLM extraction, reflection, vision, day/week reports, capsule delivery, recap videos, agent dispatches. Also serves the always-on wake ASR on `127.0.0.1:` **8746** |
 | `db/schema.sql` | Postgres 17 + pgvector schema. Port **5433** |
 | MinIO | S3-compatible store for raw media. API **9400**, console **9401** |
 | ntfy | Self-hosted push for briefings and nudges. Port **8744** |
 | `scripts/` | Backups, migrations, dev bootstrap, briefing, nudge, avatar render |
+| tmux | Session store for `/terminal`; runs in its own systemd scope so sessions outlive the web service |
+| avatar daemon | Optional warm renderer, `memento-avatar.service`, port **8745** |
 | `.env` | Single shared config; the web app reads it via the `web/.env.local` symlink |
 
 The console UI is composed of a few dedicated surfaces: a persistent module
@@ -218,6 +231,9 @@ template). Highlights:
 | `SEARCH_SEMANTIC_MAX_DIST` | Cosine-distance ceiling on semantic neighbours used by Ask and the agent tool (default `0.33`) |
 | `OPENAI_API_KEY` | Optional — enables live voice sessions and TTS narration |
 | `OPENAI_REALTIME_MODEL` / `REALTIME_VOICE` | Defaults `gpt-realtime` / `marin` |
+| `VOICE_PROVIDER` | `openai` or `elevenlabs`; Settings overrides it |
+| `ELEVENLABS_API_KEY` / `ELEVENLABS_VOICE_ID` / `ELEVENLABS_MODEL` / `ELEVENLABS_TTS_MODEL` / `ELEVENLABS_AGENT_ID` / `ELEVENLABS_RATE_PER_MIN` | ElevenLabs provider. Keys must begin `sk_` — see [Live agent](#live-agent) |
+| `WAKE_WHISPER_MODEL` / `WAKE_ASR_PORT` | Small warm model for the wake gate (default `base`) and its loopback port (default `8746`) |
 | `TTS_VOICE` | Overrides the recap narrator voice |
 | `RATE_AUDIO_IN` / `RATE_AUDIO_OUT` / `RATE_TEXT_IN` / `RATE_TEXT_OUT` | Per-token rates for the cost meter |
 | `S3_*` | MinIO endpoint, credentials, bucket |
@@ -272,9 +288,13 @@ the nightly log warns.
 - **Settings** (⚙ in the rail) — change passphrase, operator name, accent theme
   (Terminal Amber / Cryo Cyan / Botanic / Nebula, applied app-wide from
   `users.settings.theme`), toggle the vision pass, and configure the voice
-  agent. An OpenAI key set here is stored in the local DB and never reaches the
+  agent, always-on listening, agents, the terminal and the sidebar. An OpenAI key set here is stored in the local DB and never reaches the
   browser; blank falls back to `.env`. Lock the terminal with ⎋.
-- **Ports** — Postgres and MinIO bind to `127.0.0.1` only; ntfy binds to
+- **High-trust features** — agent dispatch and the terminal are both off until
+  enabled: with them on, a stolen session cookie is also a shell and a coding
+  agent. Agents run read-only and are sent only the question.
+- **Ports** — Postgres, MinIO, the wake ASR and the avatar daemon bind to
+  `127.0.0.1` only; ntfy binds to
   localhost plus the Tailscale IP. Only the web app on 8742 is reachable.
 - **Passphrase recovery** — from the host shell:
 
@@ -316,9 +336,15 @@ the nightly log warns.
 
 ### Live agent
 
-`/live` is a full-duplex voice session (OpenAI Realtime over WebRTC; the
-browser connects directly and the server only mints ephemeral session tokens
-and serves the `search_journal` tool).
+`/live` is a full-duplex voice session over WebRTC, run by either **OpenAI
+Realtime** or **ElevenLabs Agents** (Settings → voice provider). Either way the
+browser connects directly and the server only mints a short-lived token, so API
+keys never reach the page. On ElevenLabs, Settings can provision the agent with
+its client tools registered; re-provision after a release that adds a tool.
+
+ElevenLabs only accepts API keys beginning `sk_`. Older keys stopped working in
+August 2026 with a `400` rather than a `401`; Settings now refuses an
+old-format key up front, and the error from any endpoint says what to do.
 
 Each session gets a generated brief: a question ladder (L0 check-in through L3
 depth, escalating only on engagement), recent entry summaries, recurring
@@ -329,7 +355,9 @@ are saved as `live_session` entries and indexed like any other.
 Sessions are **recorded by default** (`rec: video ⇄` cycles video/audio/off
 before starting): your camera and mic mixed with the agent's voice, uploaded on
 session end. Recording and transcript share the session clock, so transcript
-lines seek the video. The worker never re-transcribes session recordings — the
+lines seek the video. (This applies to `/live` only. Conversations held from
+other pages through always-on listening are **not** kept unless you ask — see
+below.) The worker never re-transcribes session recordings — the
 Realtime transcript already has correct you-vs-agent attribution — it only adds
 the thumbnail and true duration.
 
@@ -366,6 +394,64 @@ but it speaks only when addressed by name — "Memento, …". Wake-word detectio
 is client-side on the live transcript, and VAD runs with auto-response
 disabled, so silent listening costs almost nothing in output tokens.
 
+### Always-on listening
+
+An opt-in mode, armed from the readout in the header strip: **locked → armed →
+engaged**. While armed, audio is gated locally by an energy detector and only
+speech-shaped bursts go to the worker's wake ASR on loopback — nothing reaches a
+paid provider until "Hey Memento" matches. A call then opens in place on
+whatever page you're on, and the page edges glow while it's up (accent on your
+turn, signal while the assistant speaks).
+
+- **"Memento, begin / stop / cancel / lock"** are matched on-device and work
+  without a call. Stopping a recording by voice commits it with no review step.
+- **"Disarm"**, "stand down" and "stop listening" switch the microphone off and
+  need no name, since they can only ever stop something. "Lock the page" works
+  the same way. Mid-call, the same requests arrive as tool calls instead.
+- Conversations held this way are not saved as entries unless you ask
+  (`log_conversation`).
+- An idle timeout warns aloud before locking; a hashed three-word phrase
+  unlocks by voice. Announcements use the ElevenLabs voice when configured and
+  fall back to the browser's.
+
+### Agent dispatch
+
+The assistant's `ask_agent` tool queues a question for a local coding agent —
+Claude Code, Codex or Hermes — for anything outside the journal: the web, files,
+code, the weather. The worker drains the queue, the answer is spoken when it
+lands and shown on screen while the voice runs, and `/agents` lists every
+dispatch with its streamed output, timing and cost.
+
+Every agent is **off until enabled** in Settings, runs read-only, receives only
+the question (never journal content), and concurrent dispatches are capped.
+
+### Terminal
+
+`/terminal` is a browser terminal whose sessions live in tmux, so they survive
+closing the tab, a reload, and a restart of `memento-web`. Output streams over
+SSE and keystrokes go back by POST, keeping it behind the same login cookie as
+everything else. It scrolls back through tmux history without entering copy
+mode, so a shell attached to the same session from elsewhere isn't disturbed.
+
+The assistant can open, type into and rename sessions. It types but does not
+press Enter in a shell unless running the command was explicitly asked for.
+**Off by default** (`terminal_enabled` in Settings): it is the widest
+capability here.
+
+### Focus widget and sidebar
+
+The sidebar is an ordered list of widgets — focus, orbit, systems, threads —
+arranged in Settings; an empty list leaves the log full width. The focus
+widget ranks pins and subjects by pressure (overdue, then how often they come
+up) rather than by calendar week, and every row states why it is there.
+
+### Proactive nudges
+
+Off unless enabled. When on, the assistant may open a conversation about a
+slipped reminder, a day with nothing logged, or a thread gone quiet — but only
+when someone has been heard recently, never mid-call, mid-recording or while
+locked, outside quiet hours, and within a minimum gap and daily cap.
+
 ### Pins — reminders and notes
 
 Say "remind me…", "pin that", or "note that down" in any entry or live session
@@ -373,8 +459,8 @@ and it lands on **/pins**, split into overdue / upcoming / notes / recently
 closed. Dates are resolved **deterministically in code** from your phrase
 ("Monday", "tomorrow", "this weekend") — not by the LLM. Due reminders appear
 on the calendar (◪, red when overdue) and in that day's report. The live agent
-is briefed on what's due today and tomorrow, and has a `create_pin` tool to
-pin things mid-conversation.
+is briefed on what's due today and tomorrow, and can create, list, complete,
+dismiss, reschedule or delete pins by voice.
 
 ### Time capsules
 
@@ -489,9 +575,12 @@ on `America/New_York` so days group by local time.
 
 ## Known limits
 
-- Whisper runs on CPU: the aarch64 ctranslate2 wheel has no CUDA build. This is
-  fine for daily entries; whisper.cpp with CUDA is the option if it starts to
-  hurt.
+- Whisper runs on the GPU only with a locally built CUDA ctranslate2: the
+  aarch64 wheel on PyPI is CPU-only, and a `pip install` that touches it
+  silently reverts to the CPU build.
+- On unified-memory hardware the transcription and vision models share one
+  pool with everything else on the machine; vision is off by default because
+  it needs several gigabytes.
 - The live avatar is delayed replay, not realtime lip-sync — see
   [Presence and the avatar](#presence-and-the-avatar).
 - Semantic search and Ask need Ollama reachable for query embedding; both
@@ -520,8 +609,8 @@ government organizations. **Commercial use is not granted.**
 This is a source-available license, not an OSI-approved open source one: the
 noncommercial restriction is deliberate.
 
-Interested in a commercial license? Open an issue or reach out to
-[@xD4O](https://github.com/xD4O) — happy to talk.
+The repository is currently private. Interested in a commercial license?
+Reach out to [@xD4O](https://github.com/xD4O) — happy to talk.
 
 The license covers the code in this repository. Dependencies keep their own
 licenses (all permissive: MIT, Apache-2.0, BSD-2-Clause), and ffmpeg, Ollama,

@@ -1059,11 +1059,19 @@ pass and has been restored to `open`.
 
 ## 18. Where things stand right now
 
+> **Superseded — status as of 16 October 2026.** The table below is the state at
+> the end of 3 August. Since then: both services were stopped on 18 September
+> to free the machine for another workload, and have not been restarted. Wake
+> ASR is on **`:8746`**, not `:8745` (it collided with the avatar daemon). The
+> ElevenLabs key in use was an old-format key and stopped working in August;
+> it has since been replaced with an `sk_` key in Settings. See
+> `CHANGELOG.md` → Unreleased.
+
 | | |
 |---|---|
 | services | `memento-web`, `memento-worker` active |
 | web | `http://localhost:8742` (use localhost — `getUserMedia` needs a secure context) |
-| worker | wake ASR on `:8745`, both whisper models on GPU |
+| worker | wake ASR on `:8745` (now `:8746`), both whisper models on GPU |
 | voice provider | ElevenLabs; fourteen tools, `turn_timeout` 45s |
 | always-on | enabled, phrase set; the readout now sits in the header strip |
 | agents | Claude Code and Hermes enabled |

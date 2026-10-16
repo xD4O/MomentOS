@@ -3,6 +3,74 @@
 All notable changes to MomentOS are recorded here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+
+- **A terminal you can talk to.** `/terminal` is a browser terminal whose
+  sessions live in tmux, so they outlive the tab, a reload and a restart of the
+  web service. Output streams over SSE and keys go back by POST, behind the same
+  login cookie. It scrolls back through tmux history without entering copy mode,
+  shows each session's id, and reopens the last one attached. The assistant can
+  open, type into and rename sessions; in a shell it types without pressing
+  Enter unless running was explicitly asked for. Off by default.
+- **Focus widget.** Ranks pins and subjects by pressure rather than by calendar
+  week, and states on every row why it is there.
+- **Arrangeable sidebar.** An ordered list of widgets — focus, orbit, systems,
+  threads — set in Settings. An empty list is a real choice and leaves the log
+  full width.
+- **"Disarm" by voice.** "Disarm", "stand down" and "stop listening" switch the
+  microphone off without the assistant's name, including from behind the lock.
+  "Disarming" as an adjective is excluded.
+- **Pin management by voice.** `list_pins` and `update_pin`: done, dismissed,
+  reopened, rescheduled or deleted. "Lock the page" and "turn off the voice
+  agent" work both from the local grammar and as a tool call mid-conversation.
+- **Agent tools.** `open_entry`, `read_calendar` (days and whole months),
+  `review_understanding` (an evidence-based account of what the journal knows
+  and doesn't), and `log_conversation`.
+- **Talk from anywhere.** Waking opens the call in place on the current page,
+  with the page edges as the indicator; `/live` is opened only on request.
+  Announcements use the configured ElevenLabs voice.
+- Dispatched answers are shown on screen while they are spoken, and output
+  across the timeline, entry, pins, search, vault, agents and day-report views
+  arrives in reading order.
+
+### Changed
+
+- Conversations held outside `/live` are no longer saved as entries unless
+  asked for. `/live` sessions still record by default.
+- The voice agent's turn timeout is 45s rather than 7s, so it no longer asks
+  whether you are still there while you think or while an agent works.
+- The list of tools and the list of views offered to the model are each derived
+  from one table, so a tool cannot be declared on one path and missing on the
+  other.
+- **The wake ASR port moved from 8745 to 8746** — `.env.example` and the code
+  defaults in the worker and `/api/wake`. 8745 is also the avatar daemon's port, so
+  the two could not both listen. Existing `.env` files
+  that pin `WAKE_ASR_PORT=8745` should be updated.
+
+### Fixed
+
+- **ElevenLabs keys in the old format.** ElevenLabs stopped accepting API keys
+  that do not begin `sk_` in August 2026. The failure is a `400`, not a `401`, so
+  it reached the UI as raw JSON. It is now recognised on every endpoint and
+  explained, and Settings refuses an old-format key before saving it.
+- Terminal sessions did not survive a restart of the web service: tmux ran in
+  the service's cgroup and was killed with it. It now starts in a transient
+  systemd scope.
+- Every keystroke in the terminal looked like a newline, from a trailing line
+  break on the last row and a grid-size mismatch on first attach.
+- Waking navigated to `/live` and then did nothing; voice navigation hung up the
+  call it was made from; navigation resolved relative to the current URL; the
+  agents view could not be opened by voice; dispatched answers waited until you
+  spoke; the calendar ignored month changes in the URL; video with a codec list
+  in its MIME type would not play.
+- Always-on and ElevenLabs settings save when set rather than on a button. The
+  unlock phrase and API key still need an explicit action, since committing a
+  half-typed credential would break things.
+- The focus widget's counts double-counted entries and matched short concept
+  names inside longer words.
+
 ## [v0.01] — 2026-08-02
 
 First release under the MomentOS name.
