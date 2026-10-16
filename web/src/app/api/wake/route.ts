@@ -9,7 +9,7 @@ import {
 
 export const runtime = "nodejs";
 
-const ASR = `http://127.0.0.1:${process.env.WAKE_ASR_PORT ?? 8745}/asr`;
+const ASR = `http://127.0.0.1:${process.env.WAKE_ASR_PORT ?? 8746}/asr`;
 
 /**
  * One clip from the always-on listener.

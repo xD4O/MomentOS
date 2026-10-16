@@ -1484,7 +1484,7 @@ def drain_agent_tasks(conn):
 # than sharing the `small` one the indexing pass uses — a wake check must never
 # queue behind a ten-minute entry being transcribed.
 WAKE_MODEL_NAME = os.environ.get("WAKE_WHISPER_MODEL", "tiny")
-WAKE_PORT = int(os.environ.get("WAKE_ASR_PORT", "8745"))
+WAKE_PORT = int(os.environ.get("WAKE_ASR_PORT", "8746"))
 _wake_model = None
 _wake_lock = None
 

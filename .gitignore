@@ -18,3 +18,5 @@ nohup.out
 # editor backups of env files
 .env.save
 .env.*.bak
+.env.bak*
+web/.env.local.bak*
