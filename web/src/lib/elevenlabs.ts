@@ -108,7 +108,19 @@ async function el(
   });
   if (!res.ok) {
     const detail = await res.text().catch(() => "");
-    // 401 is by far the most common failure and deserves a plain-English hint
+    /**
+     * Legacy keys stopped working part-way through August 2026 — a key that
+     * had been answering 200 for weeks began returning this on every endpoint,
+     * with nothing changed at this end. It surfaces as a 400 rather than a
+     * 401, so it never hit the plain-English path below and arrived in the UI
+     * as raw JSON next to an unexplained mint failure.
+     */
+    if (detail.includes("invalid_api_key_prefix") || detail.includes("must start with 'sk_'"))
+      throw new ElevenError(
+        res.status,
+        "This ElevenLabs key is in the old format. ElevenLabs now only accepts keys beginning \"sk_\" — create a new one at elevenlabs.io under Profile → API Keys and paste it in above. Nothing else here needs changing."
+      );
+    // 401 is the next most common failure and deserves a plain-English hint
     throw new ElevenError(
       res.status,
       res.status === 401

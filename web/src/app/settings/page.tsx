@@ -418,6 +418,15 @@ export default function SettingsPage() {
     setElMsg(null);
     try {
       if (elKeyInput.trim() !== "") {
+        // Caught here rather than after a round trip: ElevenLabs only accepts
+        // keys beginning "sk_" now, and the failure it returns for an old one
+        // is a 400 that reads like a bug in this app rather than a stale key.
+        if (!elKeyInput.trim().startsWith("sk_")) {
+          setElMsg(
+            'That looks like an old-format key. ElevenLabs now only accepts keys beginning "sk_" — create a new one under Profile → API Keys.'
+          );
+          return;
+        }
         const res = await patch({ elevenKey: elKeyInput.trim() });
         if (!res.ok) {
           setElMsg((await res.json()).error ?? "Key rejected.");
