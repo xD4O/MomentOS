@@ -7,6 +7,18 @@ All notable changes to MomentOS are recorded here. Format follows
 
 ### Added
 
+- **Follow-through on Telemetry.** How many things you said you'd do became
+  reminders, how many are done and how long that usually takes, what you said
+  but never pinned (with how often you said it, a link to the moment, and a
+  one-click "pin it"), and the reminders open longest. Matching is by shared
+  words, abbreviations included; already-done remarks and talk about the
+  reminders themselves are left out.
+- **Positivity and energy for every entry**, scored by the local model from
+  your own words only (`entries.valence` −2…2, `entries.energy` 1…5). Shown
+  on Telemetry as a dot per entry with a weekly line, and on each debrief.
+- Weekly debriefs have a "Changed" line: what was different from the week
+  before.
+
 - **Answer panel with follow-ups.** A dispatched agent's answer now docks on
   the right instead of fading from the middle of the screen. It stays until
   closed, can be minimised to a tab on the edge (marked when a new answer
@@ -56,6 +68,23 @@ All notable changes to MomentOS are recorded here. Format follows
 
 ### Changed
 
+- **Telemetry covers the whole journal**, not the last 30 days: a calendar of
+  every day since Sol 001, entries and minutes per week, when you log (day
+  against hour, with a one-line summary), and positivity and energy over
+  time. The daily streak is replaced everywhere, the top bar included, by
+  weeks active out of the last four — a journal kept every few days read
+  "0 day streak" most mornings.
+- **Mood is read from what you said, not from the whole conversation.** In
+  live sessions the assistant's turns were included and pulled three entries
+  in four to "focused". Existing entries were re-scored.
+- **Debriefs are a list.** One row per week with its first line, entries,
+  minutes, reminders and positivity; open a week to read it. Videos load only
+  when played.
+- **Debriefs are written to you and from the numbers.** The prompt now gets
+  the week's counts, mood scores, reminders and subjects against the week
+  before, writes in the second person, and is told not to praise or use stock
+  phrases. A stronger local model can be set for it (`DEBRIEF_MODEL`,
+  qwen3:8b here). Past weeks were rewritten; their recap videos were kept.
 - **The timeline is paged.** It shows ten entries at a time with Newer / Older
   controls (`/?page=N`) instead of one list of the newest 200. A page number
   past the end links back to the newest entries.

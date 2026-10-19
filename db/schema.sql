@@ -188,6 +188,8 @@ ALTER TABLE entries ADD COLUMN IF NOT EXISTS cost_usd real;
 ALTER TABLE entries ADD COLUMN IF NOT EXISTS deliver_on date;  -- time capsules
 ALTER TABLE entries ADD COLUMN IF NOT EXISTS vision jsonb;     -- visual log
 ALTER TABLE weekly_summaries ADD COLUMN IF NOT EXISTS recap_uri text;
+-- What was different from the week before: new subjects, dropped ones.
+ALTER TABLE weekly_summaries ADD COLUMN IF NOT EXISTS changes text;
 ALTER TABLE profile_facts ADD COLUMN IF NOT EXISTS embedding vector(768);
 ALTER TABLE entries DROP CONSTRAINT IF EXISTS entries_status_check;
 ALTER TABLE entries ADD CONSTRAINT entries_status_check
@@ -206,6 +208,16 @@ ON CONFLICT (id) DO NOTHING;
 ALTER TABLE entries ADD COLUMN IF NOT EXISTS archived_at timestamptz;
 CREATE INDEX IF NOT EXISTS entries_archived ON entries (user_id, archived_at DESC)
   WHERE archived_at IS NOT NULL AND deleted_at IS NULL;
+
+-- Affect, scored from the journaler's own words only. The one-word mood was
+-- read from whole transcripts, assistant included, and came back "focused"
+-- for three entries in four: a trend line through that says nothing. Two
+-- small numbers can move; affect_at marks an entry as scored.
+ALTER TABLE entries ADD COLUMN IF NOT EXISTS valence smallint
+  CHECK (valence BETWEEN -2 AND 2);
+ALTER TABLE entries ADD COLUMN IF NOT EXISTS energy smallint
+  CHECK (energy BETWEEN 1 AND 5);
+ALTER TABLE entries ADD COLUMN IF NOT EXISTS affect_at timestamptz;
 
 -- Proactive nudges: the log of what the assistant raised unprompted.
 -- Written on delivery rather than derived, because it is what stops the same

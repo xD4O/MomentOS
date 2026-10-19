@@ -66,7 +66,7 @@ type Console = {
   concepts: number;
   pending: number;
   capsules: number;
-  streak: number;
+  weeks_active: number;
 };
 
 const EMPTY: Console = {
@@ -88,7 +88,7 @@ const EMPTY: Console = {
   concepts: 0,
   pending: 0,
   capsules: 0,
-  streak: 0,
+  weeks_active: 0,
 };
 
 /** One round trip for everything the status strip and ticker show. */
@@ -119,16 +119,13 @@ async function loadConsole(): Promise<Console> {
                    AND status IN ('created', 'uploaded', 'transcribing')) AS pending,
               (SELECT count(*)::int FROM entries
                  WHERE user_id = $1 AND deleted_at IS NULL AND status = 'sealed') AS capsules,
-              -- days logged since the most recent gap: the current streak
-              (SELECT count(*)::int
-                 FROM generate_series(current_date - 364, current_date, '1 day') g(d)
-                WHERE g.d::date > (
-                  SELECT COALESCE(max(x.d)::date, current_date - 365)
-                    FROM generate_series(current_date - 364, current_date, '1 day') x(d)
-                   WHERE NOT EXISTS (SELECT 1 FROM entries e
-                                      WHERE e.user_id = $1 AND e.deleted_at IS NULL
-                                        AND e.recorded_at::date = x.d::date)
-                )) AS streak
+              -- weeks with an entry among the last four, this one included:
+              -- rhythm rather than a daily streak, which a journal kept every
+              -- few days resets to zero on most mornings
+              (SELECT count(DISTINCT date_trunc('week', recorded_at))::int
+                 FROM entries
+                WHERE user_id = $1 AND deleted_at IS NULL AND status <> 'sealed'
+                  AND recorded_at >= date_trunc('week', current_date) - interval '3 weeks') AS weeks_active
        FROM users u WHERE u.id = $1`,
       [USER_ID]
     )
@@ -215,8 +212,8 @@ export default async function RootLayout({
           <span className="div" />
 
           <span className="readout hot">
-            <span className="v">{c.streak}</span>
-            <span className="k">Day streak</span>
+            <span className="v">{c.weeks_active ?? 0}/4</span>
+            <span className="k">Weeks active</span>
           </span>
           <span className="readout">
             <span className="v">{c.entries}</span>

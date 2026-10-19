@@ -24,10 +24,15 @@ export async function POST(req: NextRequest) {
   const due = /^\d{4}-\d{2}-\d{2}$/.test(String(body.due ?? "")) ? body.due : null;
   const kind = body.kind === "reminder" || due ? "reminder" : "note";
   const source = body.source === "agent" ? "agent" : "user";
+  // The entry it came from, when pinned from something said in one. Only
+  // ever one of this user's own entries; anything else is quietly dropped.
+  const entryId = /^[0-9a-f-]{36}$/i.test(String(body.entryId ?? "")) ? body.entryId : null;
   const { rows } = await db.query(
-    `INSERT INTO pins (user_id, kind, text, due_on, source)
-     VALUES ($1, $2, $3, $4, $5) RETURNING id`,
-    [USER_ID, kind, text, due, source]
+    `INSERT INTO pins (user_id, kind, text, due_on, source, source_entry_id)
+     VALUES ($1, $2, $3, $4, $5,
+             (SELECT id FROM entries WHERE id = $6::uuid AND user_id = $1))
+     RETURNING id`,
+    [USER_ID, kind, text, due, source, entryId]
   );
   return NextResponse.json({ id: rows[0].id, kind, due }, { status: 201 });
 }

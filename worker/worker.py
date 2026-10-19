@@ -13,6 +13,7 @@ import gc
 import os
 import signal
 import subprocess
+import re
 import sys
 import tempfile
 import time
@@ -41,6 +42,12 @@ OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://localhost:11434")
 OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL", "qwen2.5:7b")
 # first attempt for title/summary/mood; the retry doubles it
 LLM_META_TIMEOUT = int(os.environ.get("LLM_META_TIMEOUT", "300"))
+# Weekly debriefs run once a week and are read closely, so they can afford a
+# stronger model than per-entry metadata: the 7B wrote the same praise-heavy
+# paragraph every week and ignored instructions not to.
+DEBRIEF_MODEL = os.environ.get("DEBRIEF_MODEL", OLLAMA_MODEL)
+DEBRIEF_BANNED = re.compile(
+    r"\b(the journaler|the user|recurring theme|dedication|commitment to)\b", re.I)
 EMBED_MODEL = os.environ.get("EMBED_MODEL", "nomic-embed-text")
 VISION_MODEL = os.environ.get("VISION_MODEL", "qwen2.5vl:7b")
 USER_ID = os.environ.get("MEMENTO_USER_ID", "00000000-0000-0000-0000-000000000001")
@@ -844,10 +851,77 @@ def generate_weekly_recap(conn, week_start, summary: str, mood: str | None):
               f"({len(parts) - 1} clips)", flush=True)
 
 
-def compile_weekly_summaries(conn, include_week: str | None = None):
+def week_facts(conn, week_start) -> str:
+    """The week in numbers, against the week before, for the debrief prompt.
+
+    Without these the model had only titles to go on and wrote the same
+    paragraph every week — "a recurring theme of focused work". Numbers and
+    named subjects give it something specific to say, and the comparison gives
+    it something to notice.
+    """
+    def nums(start):
+        return conn.execute(
+            """SELECT count(*), coalesce(round(sum(duration_s) / 60.0), 0)::int,
+                      round(avg(valence), 1), round(avg(energy), 1)
+                 FROM entries
+                WHERE user_id = %s AND deleted_at IS NULL AND status = 'indexed'
+                  AND date_trunc('week', recorded_at)::date = %s""",
+            (USER_ID, start),
+        ).fetchone()
+
+    def subjects(start):
+        return [r[0] for r in conn.execute(
+            """SELECT c.name FROM concepts c
+                 JOIN entry_concepts ec ON ec.concept_id = c.id
+                 JOIN entries e ON e.id = ec.entry_id
+                WHERE c.user_id = %s AND e.deleted_at IS NULL
+                  AND date_trunc('week', e.recorded_at)::date = %s
+                GROUP BY c.name ORDER BY count(*) DESC, c.name LIMIT 12""",
+            (USER_ID, start),
+        ).fetchall()]
+
+    prev = conn.execute("SELECT %s::date - 7", (week_start,)).fetchone()[0]
+    n, p = nums(week_start), nums(prev)
+    now_s, prev_s = subjects(week_start), subjects(prev)
+    first_seen = [r[0] for r in conn.execute(
+        """SELECT c.name FROM concepts c
+             JOIN entry_concepts ec ON ec.concept_id = c.id
+             JOIN entries e ON e.id = ec.entry_id AND e.deleted_at IS NULL
+            WHERE c.user_id = %s
+            GROUP BY c.name
+           HAVING date_trunc('week', min(e.recorded_at))::date = %s
+            LIMIT 8""",
+        (USER_ID, week_start),
+    ).fetchall()]
+    pinned, done = conn.execute(
+        """SELECT count(*) FILTER (WHERE date_trunc('week', created_at)::date = %s),
+                  count(*) FILTER (WHERE status = 'done'
+                                     AND date_trunc('week', updated_at)::date = %s)
+             FROM pins WHERE user_id = %s AND deleted_at IS NULL""",
+        (week_start, week_start, USER_ID),
+    ).fetchone()
+
+    def fmt(x):
+        return "n/a" if x is None else f"{x:+}" if isinstance(x, int) else str(x)
+
+    return "\n".join([
+        f"- entries: {n[0]} (week before: {p[0]}); minutes: {n[1]} (week before: {p[1]})",
+        f"- positivity, -2..2, average: {fmt(n[2])} (week before: {fmt(p[2])})",
+        f"- energy, 1..5, average: {fmt(n[3])} (week before: {fmt(p[3])})",
+        f"- reminders added: {pinned}; reminders completed: {done}",
+        f"- subjects this week: {', '.join(now_s) or 'none'}",
+        f"- subjects first mentioned this week: {', '.join(first_seen) or 'none'}",
+        f"- subjects from the week before not mentioned this week: "
+        f"{', '.join(x for x in prev_s if x not in now_s) or 'none'}",
+    ])
+
+
+def compile_weekly_summaries(conn, include_week: str | None = None,
+                             recap: bool = True):
     """Mission Week debriefs: for each completed week whose entry set changed,
-    synthesize the week from its day reports + entry titles. include_week
-    (YYYY-MM-DD Monday) forces one week regardless of completion — test hook."""
+    synthesize the week from its day reports, entry titles and numbers.
+    include_week (YYYY-MM-DD Monday) forces one week regardless of completion —
+    test hook. recap=False skips the narrated video, for rewriting old weeks."""
     import urllib.request
 
     due = conn.execute(
@@ -886,48 +960,77 @@ def compile_weekly_summaries(conn, include_week: str | None = None):
             for dy, t, m in titles)
 
         prompt = (
-            "You write the weekly debrief for a personal video journal. "
-            f"Week starting {week_start} (Monday). Synthesize ACROSS the days — "
-            "arcs, repeats, changes — don't just list them. Return JSON:\n"
-            '  "summary": 3-5 sentences, the week\'s story in neutral log voice.\n'
-            '  "highlights": up to 5 short strings — the moments that mattered.\n'
-            '  "patterns": 1-2 sentences on recurring themes, moods, or habits '
-            "worth the journaler's attention.\n"
-            '  "mood": one lowercase word for the week.\n\n'
+            "You write the weekly debrief in someone's personal video journal. "
+            "They will read it themselves, so write TO them, in the second "
+            "person (\"you\"). Never call them \"the journaler\" or \"the user\". "
+            f"Week starting {week_start} (Monday).\n\n"
+            "Be specific: name the actual projects, people and events, and use "
+            "the numbers below where they say something. Say what was different "
+            "from the week before. Do NOT praise, motivate or moralise, and do "
+            "not use stock phrases such as \"recurring theme\", \"focused work\", "
+            "\"dedication\", \"commitment to growth\", \"balancing\" or "
+            "\"worth maintaining\". If the week was thin, say so in one plain "
+            "sentence instead of padding.\n\n"
+            "Return JSON:\n"
+            '  "summary": 2-4 sentences: what the week was actually about.\n'
+            '  "highlights": up to 5 short strings, the specific moments that mattered.\n'
+            '  "changes": 1-2 sentences on what changed from the week before '
+            "(new subjects, dropped ones, more or less logging, mood shift). "
+            "Empty string if nothing notable.\n"
+            '  "patterns": 1 sentence on something repeated that they might not '
+            "have noticed, with the evidence. Empty string if there is nothing "
+            "real to say.\n"
+            '  "mood": one lowercase word for the week, consistent with the '
+            "positivity and energy numbers.\n\n"
+            f"NUMBERS:\n{week_facts(conn, week_start)}\n\n"
             f"DAY REPORTS:\n{day_lines}\n\nENTRIES:\n{title_lines[:4000]}"
         )
-        try:
-            body = json.dumps({
-                "model": OLLAMA_MODEL,
-                "messages": [{"role": "user", "content": prompt}],
-                "format": "json", "stream": False,
-                "options": {"temperature": 0.3},
-            }).encode()
-            req = urllib.request.Request(
-                f"{OLLAMA_URL}/api/chat", data=body,
-                headers={"Content-Type": "application/json"})
-            with urllib.request.urlopen(req, timeout=240) as resp:
-                meta = json.loads(json.loads(resp.read())["message"]["content"])
-        except Exception as e:  # noqa: BLE001 — retried next pass
-            print(f"[worker] weekly debrief {week_start} skipped: {e}", flush=True)
+        # The model drifts back into the voice it was told to drop often
+        # enough that one retry is worth it; the second answer stands.
+        meta = None
+        for attempt in range(2):
+            try:
+                body = json.dumps({
+                    "model": DEBRIEF_MODEL,
+                    "messages": [{"role": "user", "content": prompt}],
+                    "format": "json", "stream": False,
+                    "options": {"temperature": 0.3 + 0.2 * attempt},
+                }).encode()
+                req = urllib.request.Request(
+                    f"{OLLAMA_URL}/api/chat", data=body,
+                    headers={"Content-Type": "application/json"})
+                with urllib.request.urlopen(req, timeout=240) as resp:
+                    meta = json.loads(json.loads(resp.read())["message"]["content"])
+            except Exception as e:  # noqa: BLE001 — retried next pass
+                print(f"[worker] weekly debrief {week_start} attempt {attempt + 1} "
+                      f"failed: {e}", flush=True)
+                continue
+            text = " ".join(str(meta.get(k, "")) for k in ("summary", "changes", "patterns"))
+            if not DEBRIEF_BANNED.search(text):
+                break
+        if meta is None:
             continue
         highlights = meta.get("highlights")
         conn.execute(
             """INSERT INTO weekly_summaries
-                 (user_id, week_start, summary, highlights, patterns, mood,
-                  entry_count, updated_at)
-               VALUES (%s, %s, %s, %s, %s, %s, %s, now())
+                 (user_id, week_start, summary, highlights, patterns, changes,
+                  mood, entry_count, updated_at)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, now())
                ON CONFLICT (user_id, week_start) DO UPDATE SET
                  summary = EXCLUDED.summary, highlights = EXCLUDED.highlights,
-                 patterns = EXCLUDED.patterns, mood = EXCLUDED.mood,
+                 patterns = EXCLUDED.patterns, changes = EXCLUDED.changes,
+                 mood = EXCLUDED.mood,
                  entry_count = EXCLUDED.entry_count, updated_at = now()""",
             (USER_ID, week_start,
              str(meta.get("summary", "")).strip()[:3000] or None,
              json.dumps(highlights if isinstance(highlights, list) else []),
              str(meta.get("patterns", "")).strip()[:1000] or None,
+             str(meta.get("changes", "")).strip()[:1000] or None,
              str(meta.get("mood", "")).strip().lower()[:24] or None, cnt),
         )
         conn.commit()
+        if not recap:
+            continue
         print(f"[worker] weekly debrief compiled for week of {week_start} "
               f"({cnt} entries)", flush=True)
         try:
@@ -1050,6 +1153,95 @@ def llm_metadata(transcript: str) -> dict | None:
                 return None
             time.sleep(15)
     return None
+
+
+def llm_affect(text: str) -> dict | None:
+    """How the journaler seemed, from their own words. None on any failure.
+
+    Separate from llm_metadata on purpose: that call reads the whole
+    transcript, and in a live session half of it is the assistant, whose
+    steady, task-like turns pulled the mood toward "focused" whatever the
+    person was actually like. This one is only ever given what they said.
+    """
+    import urllib.request
+
+    prompt = (
+        "Below is what one person said in a personal journal entry. Rate how "
+        "THEY seemed — their own state, not the topics they covered. Talking "
+        "about work or tasks is not evidence of being focused, and planning is "
+        "not evidence of being positive. Go by tone, word choice and what they "
+        "say about how they feel. Return JSON with exactly these keys:\n"
+        '  "valence": integer -2..2. -2 clearly low or distressed, -1 somewhat '
+        "down or strained, 0 even or unclear, 1 somewhat good, 2 clearly good.\n"
+        '  "energy": integer 1..5. 1 drained, 2 low, 3 ordinary, 4 lively, '
+        "5 very high.\n"
+        '  "mood": one lowercase word for their state (e.g. upbeat, tired, '
+        "anxious, calm, restless, proud, flat, hopeful). Use \"focused\" only if "
+        "they say they are concentrating. If it is unclear, use \"even\".\n\n"
+        f"What they said:\n{text[:8000]}"
+    )
+    body = json.dumps({
+        "model": OLLAMA_MODEL,
+        "messages": [{"role": "user", "content": prompt}],
+        "format": "json",
+        "stream": False,
+        "options": {"temperature": 0.1},
+    }).encode()
+    try:
+        req = urllib.request.Request(
+            f"{OLLAMA_URL}/api/chat", data=body,
+            headers={"Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(req, timeout=LLM_META_TIMEOUT) as resp:
+            meta = json.loads(json.loads(resp.read())["message"]["content"])
+        v, e = int(meta.get("valence")), int(meta.get("energy"))
+        if not (-2 <= v <= 2 and 1 <= e <= 5):
+            return None
+        mood = str(meta.get("mood", "")).strip().lower()[:24] or None
+        return {"valence": v, "energy": e, "mood": mood}
+    except Exception as ex:  # noqa: BLE001 — affect is best-effort
+        print(f"[worker] affect scoring failed: {ex}", flush=True)
+        return None
+
+
+def score_affect_pending(conn, limit: int = 3) -> int:
+    """Score affect for indexed entries that have none yet.
+
+    Runs in the idle loop rather than in each indexing path, so it covers new
+    entries and the backlog alike. Entries with too little of the person's own
+    speech are marked scored with no values, so they are not retried forever.
+    """
+    rows = conn.execute(
+        """SELECT e.id,
+                  string_agg(s.text, ' ' ORDER BY s.idx)
+                    FILTER (WHERE s.speaker = 'user') AS said
+             FROM entries e LEFT JOIN segments s ON s.entry_id = e.id
+            WHERE e.user_id = %s AND e.deleted_at IS NULL
+              AND e.status = 'indexed' AND e.affect_at IS NULL
+            GROUP BY e.id
+            ORDER BY max(e.recorded_at) DESC
+            LIMIT %s""",
+        (USER_ID, limit),
+    ).fetchall()
+    done = 0
+    for entry_id, said in rows:
+        if not said or len(said.split()) < 12:
+            conn.execute("UPDATE entries SET affect_at = now() WHERE id = %s", (entry_id,))
+            conn.commit()
+            continue
+        a = llm_affect(said)
+        if not a:
+            continue
+        conn.execute(
+            """UPDATE entries
+                  SET valence = %s, energy = %s, mood = COALESCE(%s, mood),
+                      affect_at = now()
+                WHERE id = %s""",
+            (a["valence"], a["energy"], a["mood"], entry_id),
+        )
+        conn.commit()
+        done += 1
+    return done
 
 
 def retitle_pending(conn, limit: int = 20) -> int:
@@ -1660,6 +1852,7 @@ def main():
                         last_summary_check = time.monotonic()
                         try:
                             unseal_due_capsules(conn)
+                            score_affect_pending(conn)
                             compile_daily_summaries(conn)
                             compile_weekly_summaries(conn)
                         except Exception as e:  # noqa: BLE001
