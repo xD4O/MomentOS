@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { db, USER_ID } from "@/lib/db";
+import MergeConcept from "@/components/MergeConcept";
 
 export const dynamic = "force-dynamic";
 
@@ -11,7 +12,7 @@ export default async function ConceptPage({
   const { id } = await params;
   const concept = (
     await db.query(
-      `SELECT name, kind FROM concepts WHERE id = $1 AND user_id = $2`,
+      `SELECT name, kind, aliases FROM concepts WHERE id = $1 AND user_id = $2`,
       [id, USER_ID]
     )
   ).rows[0];
@@ -33,9 +34,17 @@ export default async function ConceptPage({
     [id, USER_ID]
   );
 
+  const { rows: others } = await db.query<{ id: string; name: string; kind: string }>(
+    `SELECT id, name, kind FROM concepts WHERE user_id = $1 AND id <> $2 ORDER BY lower(name)`,
+    [USER_ID, id]
+  );
+  const dates = entries.map((e) => new Date(e.recorded_at).getTime());
+  const day = (t: number) =>
+    new Date(t).toLocaleDateString("en", { month: "short", day: "numeric", year: "numeric" });
+
   return (
     <div className="stage-pad">
-      <div className="mb-8 flex items-baseline gap-4 border-b pb-3" style={{ borderColor: "var(--line)" }}>
+      <div className="mb-3 flex items-baseline gap-4 border-b pb-3" style={{ borderColor: "var(--line)" }}>
         <Link href="/catalog" className="label">
           ← Catalog
         </Link>
@@ -45,6 +54,24 @@ export default async function ConceptPage({
         <span className="chip cyan">{concept.kind}</span>
         <span className="label ml-auto">
           {entries.length} {entries.length === 1 ? "entry" : "entries"}
+        </span>
+      </div>
+
+      <div className="mb-6 flex flex-wrap items-center gap-x-6 gap-y-2">
+        {dates.length > 0 && (
+          <span className="label">
+            {dates.length > 1
+              ? `first ${day(Math.min(...dates))} · last ${day(Math.max(...dates))}`
+              : day(dates[0])}
+          </span>
+        )}
+        {concept.aliases.length > 0 && (
+          <span className="label" style={{ whiteSpace: "normal" }}>
+            also called {concept.aliases.join(", ")}
+          </span>
+        )}
+        <span className="ml-auto">
+          <MergeConcept id={id} name={concept.name} options={others} />
         </span>
       </div>
 

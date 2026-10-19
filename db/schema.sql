@@ -83,6 +83,9 @@ CREATE TABLE IF NOT EXISTS concepts (
 
 CREATE UNIQUE INDEX IF NOT EXISTS concepts_user_name
   ON concepts (user_id, lower(name));
+-- Other names the same concept went by ("Memento app", "Momentos"), so new
+-- mentions under those names land on it instead of starting a new one.
+ALTER TABLE concepts ADD COLUMN IF NOT EXISTS aliases text[] NOT NULL DEFAULT '{}';
 
 CREATE TABLE IF NOT EXISTS entry_concepts (
   entry_id   uuid NOT NULL REFERENCES entries(id) ON DELETE CASCADE,

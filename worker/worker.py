@@ -244,24 +244,93 @@ def embed_texts(texts: list[str]) -> list[list[float]] | None:
         return None
 
 
+_CONCEPT_JUNK = re.compile(r"^(sol ?\d+|test|someone|day|app|video|first entry|live session)$", re.I)
+
+
+def concept_key(name: str) -> str:
+    """A loose key for spotting the same concept under a slightly different
+    name: case, punctuation, a leading article or title, and a trailing
+    "app" or "project" are ignored ("The Deep Fake Detection project" and
+    "deep fake detection" share one)."""
+    k = re.sub(r"[^a-z0-9 ]", " ", name.lower())
+    k = re.sub(r"^(the|a|an|dr|mr|mrs|ms) ", "", " ".join(k.split()))
+    k = re.sub(r" (app|project)$", "", k)
+    return k.strip()
+
+
+def known_concepts(conn) -> dict[str, tuple[str, str]]:
+    """Every name and alias of the user's concepts, by concept_key, mapped
+    to (id, canonical name)."""
+    out: dict[str, tuple[str, str]] = {}
+    for cid, name, aliases in conn.execute(
+        "SELECT id, name, aliases FROM concepts WHERE user_id = %s", (USER_ID,)
+    ).fetchall():
+        for n in [name, *aliases]:
+            out.setdefault(concept_key(n), (cid, name))
+    return out
+
+
+def top_concept_names(conn, limit: int = 60) -> list[str]:
+    """The most-mentioned concept names, offered to the metadata model so it
+    reuses them instead of coining a variant."""
+    return [r[0] for r in conn.execute(
+        """SELECT c.name FROM concepts c
+             JOIN entry_concepts ec ON ec.concept_id = c.id
+            WHERE c.user_id = %s
+            GROUP BY c.id ORDER BY count(*) DESC, max(c.created_at) DESC
+            LIMIT %s""",
+        (USER_ID, limit),
+    ).fetchall()]
+
+
 def save_concepts(conn, entry_id, concepts: list[dict]):
     conn.execute("DELETE FROM entry_concepts WHERE entry_id = %s", (entry_id,))
+    known = known_concepts(conn)
     for i, c in enumerate(concepts):
         name = str(c.get("name", "")).strip()[:80]
         kind = str(c.get("kind", "idea")).strip().lower()
-        if not name or kind not in CONCEPT_KINDS:
+        if not name or kind not in CONCEPT_KINDS or _CONCEPT_JUNK.match(name):
             continue
-        row = conn.execute(
-            """INSERT INTO concepts (user_id, name, kind) VALUES (%s, %s, %s)
-               ON CONFLICT (user_id, lower(name)) DO UPDATE SET name = concepts.name
-               RETURNING id""",
-            (USER_ID, name, kind),
-        ).fetchone()
+        hit = known.get(concept_key(name))
+        if hit:
+            cid = hit[0]
+        else:
+            cid = conn.execute(
+                """INSERT INTO concepts (user_id, name, kind) VALUES (%s, %s, %s)
+                   ON CONFLICT (user_id, lower(name)) DO UPDATE SET name = concepts.name
+                   RETURNING id""",
+                (USER_ID, name, kind),
+            ).fetchone()[0]
+            known[concept_key(name)] = (cid, name)
         conn.execute(
             """INSERT INTO entry_concepts (entry_id, concept_id, salience)
                VALUES (%s, %s, %s) ON CONFLICT DO NOTHING""",
-            (entry_id, row[0], max(0.3, 1.0 - 0.08 * i)),
+            (entry_id, cid, max(0.3, 1.0 - 0.08 * i)),
         )
+
+
+def merge_concepts(conn, keep_id, drop_ids: list) -> None:
+    """Fold concepts into one: their entries move over, their names become
+    aliases of the one kept, and they are deleted."""
+    for d in drop_ids:
+        if str(d) == str(keep_id):
+            continue
+        conn.execute(
+            """INSERT INTO entry_concepts (entry_id, concept_id, salience)
+               SELECT entry_id, %s, salience FROM entry_concepts WHERE concept_id = %s
+               ON CONFLICT (entry_id, concept_id) DO UPDATE
+                 SET salience = greatest(entry_concepts.salience, EXCLUDED.salience)""",
+            (keep_id, d),
+        )
+        conn.execute(
+            """UPDATE concepts k
+                  SET aliases = (SELECT array_agg(DISTINCT a) FROM unnest(
+                                   k.aliases || d.name || d.aliases) a
+                                 WHERE lower(a) <> lower(k.name))
+                 FROM concepts d WHERE k.id = %s AND d.id = %s""",
+            (keep_id, d),
+        )
+        conn.execute("DELETE FROM concepts WHERE id = %s AND user_id = %s", (d, USER_ID))
 
 
 import datetime as _dt
@@ -1158,7 +1227,7 @@ def save_agent_flags(conn, entry_id, flags: list[dict]):
         kept[ftype] += 1
 
 
-def llm_metadata(transcript: str) -> dict | None:
+def llm_metadata(transcript: str, known: list[str] | None = None) -> dict | None:
     """Ask the local LLM for title/summary/mood. Best-effort: None on any failure."""
     import urllib.request
 
@@ -1178,8 +1247,10 @@ def llm_metadata(transcript: str) -> dict | None:
         "places, projects, ideas, themes or emotions that this entry is actually "
         "about — things worth finding this entry by later. kind must be one of: "
         "person, place, project, idea, theme, emotion, other. Use the exact names "
-        "the journaler used. Order by importance. Skip generic filler like "
-        "'daily life'.\n"
+        "the journaler used, except: if one of the KNOWN NAMES below is the same "
+        "person, place or thing, use that known name exactly (e.g. a known "
+        "'Memento' for 'the Memento app'). Order by importance. Skip generic "
+        "filler like 'daily life'.\n"
         '  "flags": up to 4 objects {"type", "label", "quote"}. type is '
         '"action_item" (something the journaler said they will, must, or should '
         'do) or "insight" (a conclusion the journaler reached about their own '
@@ -1190,7 +1261,8 @@ def llm_metadata(transcript: str) -> dict | None:
         "journaler's own words that supports it. If the transcript has 'You:' "
         "and 'Assistant:' lines, flags come ONLY from 'You:' lines, never from "
         "what the assistant said. Empty array if none — do not invent.\n\n"
-        f"Transcript:\n{transcript[:12000]}"
+        + (f"KNOWN NAMES: {'; '.join(known)}\n\n" if known else "")
+        + f"Transcript:\n{transcript[:12000]}"
     )
     body = json.dumps({
         "model": OLLAMA_MODEL,
@@ -1387,7 +1459,8 @@ def process_live_session(conn, entry_id, media_uri):
         "…" if len(full_text.split()) > 8 else "")
     # Labelled turns, so the model can tell the person from the assistant.
     meta = llm_metadata("\n".join(
-        f"{'You' if s[4] == 'user' else 'Assistant'}: {s[3]}" for s in seg)) or {}
+        f"{'You' if s[4] == 'user' else 'Assistant'}: {s[3]}" for s in seg),
+        top_concept_names(conn)) or {}
     duration = seg[-1][2] if seg else None
 
     thumb_uri = None
@@ -1489,7 +1562,7 @@ def process(conn, model, entry_id, media_uri, kind):
         full_text = " ".join(r[4] for r in rows)
         fallback_title = " ".join(full_text.split()[:8]) + (
             "…" if len(full_text.split()) > 8 else "")
-        meta = llm_metadata(full_text) or {}
+        meta = llm_metadata(full_text, top_concept_names(conn)) or {}
 
         embeddings = embed_texts([r[4] for r in rows])
 

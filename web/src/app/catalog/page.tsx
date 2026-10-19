@@ -14,11 +14,28 @@ const KIND_LABEL: Record<string, string> = {
   other: "Other",
 };
 
-type Row = { id: string; name: string; kind: string; entry_count: number };
+type Row = {
+  id: string;
+  name: string;
+  kind: string;
+  entry_count: number;
+  /** Days since it was first and last mentioned. */
+  since_first: number;
+  since_last: number;
+};
+
+/** How long without a mention before a recurring topic counts as gone quiet. */
+const QUIET_DAYS = 21;
+
+const ago = (d: number) => {
+  return d < 1 ? "today" : d === 1 ? "yesterday" : d < 60 ? `${d}d ago` : `${Math.round(d / 30)}mo ago`;
+};
 
 export default async function CatalogPage() {
   const { rows } = await db.query<Row>(
-    `SELECT c.id, c.name, c.kind, count(ec.entry_id)::int AS entry_count
+    `SELECT c.id, c.name, c.kind, count(ec.entry_id)::int AS entry_count,
+            (current_date - min(e.recorded_at)::date)::int AS since_first,
+            (current_date - max(e.recorded_at)::date)::int AS since_last
      FROM concepts c
      JOIN entry_concepts ec ON ec.concept_id = c.id
      JOIN entries e ON e.id = ec.entry_id AND e.deleted_at IS NULL
@@ -33,6 +50,17 @@ export default async function CatalogPage() {
     if (!byKind.has(r.kind)) byKind.set(r.kind, []);
     byKind.get(r.kind)!.push(r);
   }
+
+  // Coming and going: what started showing up lately, and what used to come
+  // up but has not for a while — finished, parked, or just forgotten.
+  const fresh = rows
+    .filter((r) => r.since_first <= QUIET_DAYS)
+    .sort((a, b) => b.entry_count - a.entry_count || a.since_last - b.since_last)
+    .slice(0, 12);
+  const quiet = rows
+    .filter((r) => r.entry_count >= 2 && r.since_last > QUIET_DAYS)
+    .sort((a, b) => b.entry_count - a.entry_count || a.since_last - b.since_last)
+    .slice(0, 12);
 
   return (
     <div className="stage-pad">
@@ -49,6 +77,47 @@ export default async function CatalogPage() {
           are indexed — the people, projects, and ideas your log keeps
           returning to.
         </p>
+      )}
+
+      {(fresh.length > 0 || quiet.length > 0) && (
+        <div className="chart-pair mb-8">
+          <section className="panel" style={{ padding: "14px 16px 16px" }}>
+            <div className="panel-hd">
+              <span className="label">New in the last {QUIET_DAYS} days</span>
+            </div>
+            {fresh.length === 0 ? (
+              <p className="label">nothing new</p>
+            ) : (
+              <div className="tag-cloud">
+                {fresh.map((c) => (
+                  <Link key={c.id} href={`/catalog/${c.id}`} className={`tag k-${c.kind}`} title={`first mentioned ${ago(c.since_first)}`}>
+                    {c.name}
+                    <span className="n">{c.entry_count}</span>
+                  </Link>
+                ))}
+              </div>
+            )}
+          </section>
+          <section className="panel" style={{ padding: "14px 16px 16px" }}>
+            <div className="panel-hd">
+              <span className="label">Gone quiet</span>
+              <span className="spacer" />
+              <span className="label">came up 2+ times, not in {QUIET_DAYS} days</span>
+            </div>
+            {quiet.length === 0 ? (
+              <p className="label">nothing has gone quiet</p>
+            ) : (
+              <div className="tag-cloud">
+                {quiet.map((c) => (
+                  <Link key={c.id} href={`/catalog/${c.id}`} className={`tag k-${c.kind}`} title={`${c.entry_count} entries`}>
+                    {c.name}
+                    <span className="n">{ago(c.since_last)}</span>
+                  </Link>
+                ))}
+              </div>
+            )}
+          </section>
+        </div>
       )}
 
       <div className="flex flex-col gap-8">

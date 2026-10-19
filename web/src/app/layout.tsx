@@ -113,7 +113,9 @@ async function loadConsole(): Promise<Console> {
                    AND status <> 'sealed') AS entries,
               (SELECT COALESCE(round(sum(duration_s) / 60.0)::int, 0) FROM entries
                  WHERE user_id = $1 AND deleted_at IS NULL) AS minutes,
-              (SELECT count(*)::int FROM concepts WHERE user_id = $1) AS concepts,
+              (SELECT count(DISTINCT ec.concept_id)::int FROM entry_concepts ec
+                 JOIN entries e ON e.id = ec.entry_id
+                WHERE e.user_id = $1 AND e.deleted_at IS NULL) AS concepts,
               (SELECT count(*)::int FROM entries
                  WHERE user_id = $1 AND deleted_at IS NULL
                    AND status IN ('created', 'uploaded', 'transcribing')) AS pending,

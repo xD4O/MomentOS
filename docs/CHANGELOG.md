@@ -7,6 +7,13 @@ All notable changes to MomentOS are recorded here. Format follows
 
 ### Added
 
+- **Topics coming and going.** The Catalog opens with what is new in the
+  last 21 days and what has gone quiet: topics that came up at least twice
+  and not in 21 days ("SANS training · 31d ago").
+- **Merging topics.** A topic's page shows when it first and last came up,
+  the other names it has gone by, and a "same thing as…" control that folds
+  it into another topic. Merged names become aliases, and later mentions
+  under them land on the kept topic.
 - **Follow-through on Telemetry.** How many things you said you'd do became
   reminders, how many are done and how long that usually takes, what you said
   but never pinned (with how often you said it, a link to the moment, and a
@@ -102,6 +109,13 @@ All notable changes to MomentOS are recorded here. Format follows
 
 ### Fixed
 
+- **One topic, one name.** Topics were split across spellings and variants
+  ("Memento", "Memento app", "Momentos", "video journal app"). New mentions
+  are matched against existing names and aliases, ignoring case,
+  punctuation, a leading article and a trailing "app"/"project", and the
+  metadata model is given the known names to reuse. Eight sets of duplicates
+  were merged, and empty or junk topics ("SOL 1", "test") removed. The top
+  bar counts only topics in entries you still have.
 - **Flagged moments are your own words.** Live sessions had the assistant's
   lines saved as insights ("It sounds like a really exciting project…", the
   weather report), and a Whisper hallucination too. The extraction model now
