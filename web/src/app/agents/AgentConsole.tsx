@@ -27,8 +27,12 @@ const TONE: Record<Task["status"], string> = {
 
 const PICK = "momentos:agent-pick";
 
+/** Time of day for today's dispatches; older ones carry their date too. */
 function clock(iso: string) {
-  return new Date(iso).toTimeString().slice(0, 8);
+  const d = new Date(iso);
+  const time = d.toTimeString().slice(0, 8);
+  if (d.toDateString() === new Date().toDateString()) return time;
+  return `${d.toLocaleDateString("en", { month: "short", day: "2-digit" })} ${time.slice(0, 5)}`;
 }
 
 /** Terminal-style output, pinned to the tail while the run is still going. */
@@ -271,7 +275,7 @@ export default function AgentConsole() {
                   className="flex w-full flex-wrap items-baseline gap-3 text-left"
                   style={{ cursor: expandable ? "pointer" : "default", background: "none" }}
                 >
-                  <span style={{ color: "var(--dim)" }}>{clock(t.created_at)}</span>
+                  <span style={{ color: "var(--dim)", minWidth: "7.5em" }}>{clock(t.created_at)}</span>
                   <span style={{ color: "var(--text-bright)", minWidth: "7em" }}>
                     {t.agent}
                   </span>

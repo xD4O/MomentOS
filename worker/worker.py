@@ -625,6 +625,23 @@ def unseal_due_capsules(conn):
         print(f"[worker] time capsule from SOL {sol} unsealed: {eid}", flush=True)
 
 
+def day_mood(moods: list) -> str | None:
+    """A day's mood from its entries' own (scored from the person's words):
+    the most common one other than "even", latest first on a tie, else "even".
+
+    It used to be the day-report model's word, which read the entries' old
+    moods and the assistant's half of live sessions and so said "focused"
+    for nearly every day.
+    """
+    ms = [str(m).strip().lower() for m in moods if m and str(m).strip()]
+    if not ms:
+        return None
+    marked = [m for m in ms if m not in ("even", "neutral")]
+    if not marked:
+        return "even"
+    return max(reversed(marked), key=marked.count)
+
+
 def compile_daily_summaries(conn):
     """End-of-day reports: for every completed day whose entry set changed
     since the last compile, ask the LLM for a day summary. Days that lost all
@@ -712,7 +729,8 @@ def compile_daily_summaries(conn):
                  updated_at = now()""",
             (USER_ID, day, str(meta.get("summary", "")).strip()[:2000] or None,
              json.dumps(highlights if isinstance(highlights, list) else []),
-             str(meta.get("mood", "")).strip().lower()[:24] or None, cnt),
+             day_mood([r[4] for r in rows])
+             or str(meta.get("mood", "")).strip().lower()[:24] or None, cnt),
         )
         conn.commit()
         print(f"[worker] day report compiled for {day} ({cnt} entries)", flush=True)

@@ -127,6 +127,10 @@ All notable changes to MomentOS are recorded here. Format follows
 
 ### Fixed
 
+- **Day moods on the Calendar** come from the day's entries (the most common
+  mood other than "even") instead of the day-report model, which had
+  inherited the old "focused" for nearly every day. Existing days updated.
+- **Agent Console** shows the date on dispatches from before today.
 - **The Starmap is a map again.** Its layout pushed stars apart with a
   force that barely weakened with distance, so with a hundred stars nearly
   all of them were pinned along the frame's edges. It is now a
