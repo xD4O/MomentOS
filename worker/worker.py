@@ -1963,6 +1963,454 @@ def run_agent_task(conn, task_id, agent, prompt, parent_id=None):
     print(f"[worker] agent {agent} done in {ms}ms ({len(answer)} chars)", flush=True)
 
 
+# ── Coach ────────────────────────────────────────────────────────────────
+#
+# Once a week (or when asked from the Coach page) a short note: one
+# observation backed by quoted moments, one experiment for the week ahead,
+# and a check-in on the last one. Everything countable is counted here; the
+# model only words it and chooses which offered moments back it up, and any
+# moment it cites that was not offered is dropped. Patterns are only claimed
+# from enough entries to mean something.
+
+COACH_MIN_N = 3          # entries on each side before a mood/energy shift is mentioned
+COACH_MIN_SHIFT = 0.5    # on the -2..2 / 1..5 scales
+COACH_POOL = 45          # quoted moments offered to the model
+_LOW_MOODS = {"anxious", "low", "sad", "down", "distressed", "strained", "overwhelmed", "hopeless"}
+_COACH_BANNED = re.compile(
+    r"\b(the journaler|the user|journey|it'?s important to|remember to|self-care routine|"
+    r"great job|keep up the good work|you'?ve got this|most useful thing|stuck loop|"
+    r"aims_last|their_latest|stale_reminders|stuck_loops)\b", re.I)
+
+
+def _stuck_loops(conn) -> list[dict]:
+    """Reminders that keep being pinned again: the same thing in different
+    words three or more times. "Done" marks are counted but not trusted,
+    since a reminder marked done and pinned again was not done."""
+    pins = conn.execute(
+        """SELECT text, status, created_at, (current_date - created_at::date), updated_at
+             FROM pins WHERE user_id = %s AND deleted_at IS NULL ORDER BY created_at""",
+        (USER_ID,),
+    ).fetchall()
+    groups: list[dict] = []
+    for text, status, day, age, upd in pins:
+        s = _pin_stems(text)
+        g = next((g for g in groups if len(s & g["s"]) >= 2 and
+                  len(s & g["s"]) / max(1, min(len(s), len(g["s"]))) >= 0.5), None)
+        if g is None:
+            g = {"s": set(s), "items": []}
+            groups.append(g)
+        g["items"].append((text, status, day, age, upd))
+    out = []
+    for g in groups:
+        if len(g["items"]) < 3:
+            continue
+        items = g["items"]
+        # Pinned again after an earlier one was marked done: the done mark
+        # was not the thing getting done.
+        repinned = sum(1 for i, a in enumerate(items) if a[1] == "done"
+                       and any(b[2] > a[4] for b in items[i + 1:]))
+        still_open = sum(1 for i in items if i[1] == "active")
+        if not still_open and not repinned:
+            continue  # done, and it stayed done
+        out.append({
+            "about": min((t for t, *_ in items), key=len)[:90],
+            "times_pinned": len(items),
+            "marked_done": sum(1 for i in items if i[1] == "done"),
+            "still_open": still_open,
+            "pinned_again_after_done": repinned,
+            "first_pinned_days_ago": items[0][3],
+            "last_pinned_days_ago": items[-1][3],
+            "stems": sorted(g["s"]),
+        })
+    return sorted(out, key=lambda x: -x["times_pinned"])[:5]
+
+
+# Irregular forms a stem prefix will not catch ("sold" for "sell").
+_FORMS = {"sell": ["sell", "sold"], "buy": ["buy", "bought"], "teach": ["teach", "taught"],
+          "think": ["think", "thought"], "run": ["run", "ran"], "write": ["writ", "wrote"],
+          "meet": ["meet", "met"], "spend": ["spend", "spent"], "leav": ["leav", "left"]}
+
+# Generic task verbs: useless for finding what a reminder is about.
+_TASK_VERBS = {"pick", "review", "continue", "finish", "start", "complete", "update",
+               "discuss", "check", "make", "read", "create", "find", "finalize", "add",
+               "work", "plan", "reflect", "follow", "book", "call", "send", "write", "test"}
+
+
+def loop_status(about: str, said: str) -> dict | None:
+    """Whether their latest words already close a stuck loop, asked as one
+    narrow question: the note-writing model reads past this when it is one
+    rule among many (it prescribed "pick the SANS course" to someone who had
+    said "I already picked out a SANS training")."""
+    import urllib.request
+
+    prompt = (
+        f"A reminder says: \"{about}\"\n"
+        f"The person's most recent words about it: \"{said}\"\n\n"
+        "Do their words show that what the reminder asks for is ALREADY done? "
+        "And did they say what comes next? Return JSON: "
+        '{"already_done": true|false, "next_step": "<the next step in their words, or null>"}'
+    )
+    try:
+        req = urllib.request.Request(
+            f"{OLLAMA_URL}/api/chat",
+            data=json.dumps({"model": DEBRIEF_MODEL,
+                             "messages": [{"role": "user", "content": prompt}],
+                             "format": "json", "stream": False, "think": False,
+                             "options": {"temperature": 0}}).encode(),
+            headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=LLM_META_TIMEOUT) as resp:
+            out = json.loads(json.loads(resp.read())["message"]["content"])
+        nxt = out.get("next_step")
+        return {"already_done": out.get("already_done") is True,
+                "next_step": str(nxt).strip()[:160] if nxt and str(nxt).lower() != "null" else None}
+    except Exception as e:  # noqa: BLE001
+        print(f"[worker] loop check failed: {e}", flush=True)
+        return None
+
+
+def coach_facts(conn, week_start) -> dict | None:
+    """Everything the note may say, counted. None when there is nothing to
+    coach on (no aims, or no entries this week and no experiment to check)."""
+    import datetime as dt
+
+    week_start = dt.date.fromisoformat(str(week_start))
+    week_end = week_start + dt.timedelta(days=7)
+    aims = [r[0] for r in conn.execute(
+        "SELECT text FROM coach_aims WHERE user_id = %s AND archived_at IS NULL ORDER BY created_at",
+        (USER_ID,)).fetchall()]
+    if not aims:
+        return None
+    prev = conn.execute(
+        """SELECT week_start::text, experiment, coalesce(user_outcome, '') FROM coach_notes
+            WHERE user_id = %s AND status = 'ready' AND week_start < %s AND experiment IS NOT NULL
+            ORDER BY week_start DESC LIMIT 1""",
+        (USER_ID, week_start)).fetchone()
+
+    def affect(a, b):
+        r = conn.execute(
+            """SELECT count(*) FILTER (WHERE valence IS NOT NULL), avg(valence)::float, avg(energy)::float,
+                      count(*), coalesce(round(sum(duration_s) / 60.0), 0)::int,
+                      array_remove(array_agg(mood), NULL)
+                 FROM entries WHERE user_id = %s AND deleted_at IS NULL AND status = 'indexed'
+                  AND recorded_at >= %s AND recorded_at < %s""",
+            (USER_ID, a, b)).fetchone()
+        return {"scored": r[0], "valence": r[1], "energy": r[2], "entries": r[3], "minutes": r[4],
+                "moods": r[5] or []}  # array_agg over no rows is NULL
+
+    this = affect(week_start, week_end)
+    if this["entries"] == 0 and not prev:
+        return None
+    before = affect(week_start - dt.timedelta(days=28), week_start)
+
+    shift = []
+    if this["scored"] >= COACH_MIN_N and before["scored"] >= COACH_MIN_N:
+        for key, label in (("valence", "positivity"), ("energy", "energy")):
+            d = (this[key] or 0) - (before[key] or 0)
+            if abs(d) >= COACH_MIN_SHIFT:
+                shift.append(f"{label} {'up' if d > 0 else 'down'} {abs(d):.1f} on the previous 4 weeks "
+                             f"({this['scored']} vs {before['scored']} entries)")
+    low = ((this["scored"] >= 2 and (this["valence"] or 0) <= -1)
+           or sum(1 for m in this["moods"] if m in _LOW_MOODS) >= 2)
+
+    loops = _stuck_loops(conn)
+    quiet = [{"topic": n, "entries": c, "days_since": d} for n, c, d in conn.execute(
+        """SELECT c.name, count(*)::int, (current_date - max(e.recorded_at)::date)::int
+             FROM concepts c JOIN entry_concepts ec ON ec.concept_id = c.id
+             JOIN entries e ON e.id = ec.entry_id AND e.deleted_at IS NULL
+            WHERE c.user_id = %s AND c.kind IN ('project', 'person', 'idea', 'other')
+            GROUP BY c.id HAVING count(*) >= 2 AND max(e.recorded_at) < now() - interval '21 days'
+            ORDER BY count(*) DESC LIMIT 5""", (USER_ID,)).fetchall()]
+
+    # Quotable moments: what they said this week, plus the latest thing they
+    # said about each stuck loop, whenever that was.
+    pool = conn.execute(
+        """SELECT s.id, s.entry_id, s.t_start, s.text, e.recorded_at::date::text
+             FROM segments s JOIN entries e ON e.id = s.entry_id
+            WHERE e.user_id = %s AND e.deleted_at IS NULL AND s.speaker = 'user'
+              AND e.recorded_at >= %s AND e.recorded_at < %s
+              AND length(s.text) > 25
+            ORDER BY e.recorded_at, s.idx LIMIT %s""",
+        (USER_ID, week_start, week_end, COACH_POOL)).fetchall()
+    seen = {r[0] for r in pool}
+    for lp in loops:
+        # The two longest words of the loop's own short name: "SANS",
+        # "training" for "Pick out SANS training". The group's stems mix every
+        # rewording, so no single sentence contains a handful of them.
+        words = sorted((w for w in _pin_stems(lp["about"]) if len(w) > 3 and w not in _TASK_VERBS),
+                       key=lambda w: (-len(w), w))[:2]
+        if not words:
+            continue
+        r = conn.execute(
+            """SELECT s.id, s.entry_id, s.t_start, s.text, e.recorded_at::date::text
+                 FROM segments s JOIN entries e ON e.id = s.entry_id
+                WHERE e.user_id = %s AND e.deleted_at IS NULL AND s.speaker = 'user'
+                  AND """ + " AND ".join(["s.text ~* %s"] * len(words)) + """
+                ORDER BY e.recorded_at DESC, s.idx DESC LIMIT 1""",
+            (USER_ID, *[rf"\m{re.escape(w)}" for w in words])).fetchone()
+        if r:
+            if r[0] not in seen:
+                pool.append(r)
+                seen.add(r[0])
+            lp["last_said_on"] = r[4]
+            lp["_seg"] = r[0]
+            st = loop_status(lp["about"], r[3][:400])
+            if st and st["already_done"]:
+                lp["closed_by_their_words"] = True
+
+    # Each aim: when they last talked about it, and their words then. An aim
+    # that has gone unmentioned is often the most useful thing to coach on.
+    attention = []
+    for aim in aims:
+        words = sorted({w for w in _pin_stems(aim) if len(w) > 3 and w not in _TASK_VERBS})
+        if not words:
+            continue
+        need = min(2, len(words))
+        hits = " + ".join(["(s.text ~* %s)::int"] * len(words))
+        pats = [rf"\m({'|'.join(re.escape(f) for f in _FORMS.get(w, [w]))})" for w in words]
+        r = conn.execute(
+            f"""SELECT s.id, s.entry_id, s.t_start, s.text, e.recorded_at::date::text
+                  FROM segments s JOIN entries e ON e.id = s.entry_id
+                 WHERE e.user_id = %s AND e.deleted_at IS NULL AND s.speaker = 'user'
+                   AND ({hits}) >= %s
+                 ORDER BY e.recorded_at DESC, s.idx DESC LIMIT 1""",
+            (USER_ID, *pats, need)).fetchone()
+        if r:
+            if r[0] not in seen:
+                pool.append(r)
+                seen.add(r[0])
+            attention.append({"aim": aim, "_seg": r[0],
+                              "last_talked_about_days_ago": (dt.date.today() - dt.date.fromisoformat(r[4])).days})
+        else:
+            attention.append({"aim": aim, "last_talked_about_days_ago": None,
+                              "note": "never talked about in a way we could find"})
+
+    ids = {r[0]: f"E{i + 1}" for i, r in enumerate(pool)}
+    for item in attention:
+        if "_seg" in item:
+            item["their_latest_words_are"] = ids[item.pop("_seg")]
+    stale = []
+    for lp in loops:
+        if "_seg" in lp:
+            lp["their_latest_words_are"] = ids[lp.pop("_seg")]
+            lp["last_said_days_ago"] = (dt.date.today() - dt.date.fromisoformat(lp["last_said_on"])).days
+    # A loop their own words already closed is not a loop: its open reminders
+    # are leftovers to clear. Shown to the model as such, never as a loop, so
+    # it cannot prescribe a step they have already taken.
+    for lp in [lp for lp in loops if lp.get("closed_by_their_words")]:
+        loops.remove(lp)
+        stale.append({"reminder": lp["about"], "open_copies": lp["still_open"],
+                      "they_said_it_was_done_on": lp["last_said_on"],
+                      "their_words": lp.get("their_latest_words_are")})
+
+    return {
+        "today": dt.date.today().strftime("%A %Y-%m-%d"),
+        "week_start": str(week_start),
+        "aims": aims,
+        "week": {"entries": this["entries"], "minutes": this["minutes"],
+                 "moods": this["moods"], "shift": shift or ["not enough entries to compare mood or energy"]},
+        "low_week": low,
+        "aims_last_talked_about": attention,
+        "stuck_loops": [{k: v for k, v in lp.items() if k not in ("stems", "closed_by_their_words")}
+                        for lp in loops],
+        "stale_reminders_to_clear": stale,
+        "gone_quiet": quiet,
+        "previous_experiment": ({"week_of": prev[0], "experiment": prev[1],
+                                 "their_own_verdict": prev[2] or None} if prev else None),
+        "moments": [{"id": f"E{i + 1}", "segment_id": str(r[0]), "entry_id": str(r[1]),
+                     "t": r[2], "day": r[4], "said": r[3][:280]} for i, r in enumerate(pool)],
+    }
+
+
+def _unref(t: str) -> str:
+    """Drop moment ids the model wrote into the prose ("(E5)", "[E1, E3]");
+    the cited moments are shown as quotes beside the note instead."""
+    t = re.sub(r"\s*[\[(]\s*E\d+(?:\s*,\s*E\d+)*\s*[\])]", "", t)
+    t = re.sub(r"\s*\b(?:since|in|at|from|see)?\s*E\d+\b", "", t)
+    return re.sub(r"\s{2,}", " ", t).strip()
+
+
+def llm_coach(facts: dict, tone: str) -> dict | None:
+    import urllib.request
+
+    gentle = tone == "gentle" or facts["low_week"]
+    voice = (
+        "TONE: warm and encouraging, still specific. Name the pattern kindly and "
+        "invite a first step rather than demanding one."
+        if gentle else
+        "TONE: direct. Talk like a coach who respects them: name the pattern plainly "
+        "with its count, no cushioning, no praise padding, no hedging. The shape (not "
+        "the content) to aim for: \"You've said you'd start running four times in three "
+        "weeks and haven't once. Run twice before Sunday, or take it off the list.\""
+    )
+    care = (
+        "\nThis looks like a heavy week (low mood in their own words). Do NOT push "
+        "productivity. Make the experiment something restorative and small. In the "
+        "observation, say plainly that talking to someone they trust can help; if "
+        "anything they said suggests they might be in danger, mention 988 (call or "
+        "text, US)." if facts["low_week"] else ""
+    )
+    moments = "\n".join(f"{m['id']} ({m['day']}): {m['said']}" for m in facts["moments"]) or "none"
+    body_facts = {k: v for k, v in facts.items() if k != "moments"}
+    prompt = (
+        "You are a personal coach reading someone's video journal. Write to them as "
+        "\"you\". Their AIMS are what they want to get better at; coach only toward "
+        "those, never toward goals of your own, and never moralize about their aims.\n"
+        f"{voice}{care}\n\n"
+        "RULES:\n"
+        "- Use ONLY the facts and moments below. Every number you state must appear in "
+        "the facts. If something is 'not enough to compare', do not claim a trend.\n"
+        "- A reminder 'pinned_again_after_done' was NOT really done.\n"
+        "- 'last_pinned_days_ago' is when it was last pinned; 'last_said_days_ago' is when "
+        "they last talked about it. Do not mix them up.\n"
+        "- 'stale_reminders_to_clear' are things they already said are done; the open "
+        "reminders are leftovers. Never tell them to do those again; at most, tell them "
+        "to clear the leftovers.\n"
+        "- 'aims_last_talked_about': an aim not talked about for weeks is usually the "
+        "most useful thing to raise. The experiment should move an aim forward from where "
+        "their latest words say they are.\n"
+        "- Cite the 'their_latest_words_are' moment for whatever you raise.\n"
+        "- Every number must come from the SAME item you are describing; never combine "
+        "counts from different loops or aims.\n"
+        "- Prefer the loop or gap most tied to one of their AIMS; ignore loops unrelated "
+        "to any aim.\n"
+        "- Use weekday names for deadlines (\"by Friday\"), never a calendar date. Today is "
+        f"{facts['today']}.\n"
+        "- Not therapy: no diagnosing, no labels for them.\n"
+        "- Never write 'the journaler', 'journey', 'remember to', 'great job'.\n\n"
+        "Return JSON with exactly these keys:\n"
+        '  "observation": 2-3 sentences: the single most useful pattern for their aims '
+        "this week (a stuck loop, an aim that got no attention, a real shift), with its "
+        "numbers. No [E1] markers in the text.\n"
+        '  "evidence": 1-3 moment ids (e.g. ["E4"]) whose words back the observation.\n'
+        '  "experiment": ONE small, concrete thing to try in the next 7 days: a single '
+        "sitting or a single step (one lab, one hour, one conversation), never the whole "
+        "aim, with a clear finish line and a weekday. One sentence.\n"
+        '  "checkin": if there is a previous_experiment, 1-2 sentences on how it went '
+        "judging only from what they said this week (say so if they never mentioned "
+        "it); else null.\n"
+        '  "prev_outcome": one of "done", "partly", "not", "unclear"; null if no '
+        "previous_experiment.\n\n"
+        f"FACTS:\n{json.dumps(body_facts, indent=1, default=str)}\n\nMOMENTS:\n{moments}"
+    )
+    ids = {m["id"] for m in facts["moments"]}
+    for attempt, temp in enumerate((0.3, 0.5)):
+        try:
+            req = urllib.request.Request(
+                f"{OLLAMA_URL}/api/chat",
+                data=json.dumps({
+                    "model": DEBRIEF_MODEL,
+                    "messages": [{"role": "user", "content": prompt}],
+                    # Thinking on: whether their own words already closed a
+                    # loop is a reasoning step the model skips without it.
+                    # It is one note a week, so the extra minute is fine.
+                    "format": "json", "stream": False, "think": True,
+                    "options": {"temperature": temp, "num_ctx": 16384},
+                }).encode(),
+                headers={"Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=LLM_META_TIMEOUT * 2) as resp:
+                out = json.loads(json.loads(resp.read())["message"]["content"])
+        except Exception as e:  # noqa: BLE001
+            print(f"[worker] coach attempt {attempt + 1} failed: {e}", flush=True)
+            continue
+        obs = str(out.get("observation") or "").strip()
+        exp = str(out.get("experiment") or "").strip()
+        ev = [str(x).strip() for x in (out.get("evidence") or []) if str(x).strip() in ids]
+        text = f"{obs} {exp} {out.get('checkin') or ''}"
+        refs = attempt == 0 and re.search(r"\bE\d+\b", _unref(text))  # bare ids: retry once, then strip
+        if not obs or not exp or (ids and not ev) or _COACH_BANNED.search(text) or refs:
+            print(f"[worker] coach attempt {attempt + 1} rejected "
+                  f"(evidence={ev}, banned={bool(_COACH_BANNED.search(text))})", flush=True)
+            continue
+        po = out.get("prev_outcome")
+        return {
+            "observation": _unref(obs)[:900],
+            "experiment": _unref(exp)[:300],
+            "checkin": (_unref(str(out.get("checkin")))[:600] or None)
+                       if facts["previous_experiment"] and out.get("checkin") else None,
+            "model_outcome": po if po in ("done", "partly", "not", "unclear")
+                             and facts["previous_experiment"] else None,
+            "evidence": [next(m for m in facts["moments"] if m["id"] == i) for i in ev[:3]],
+            "tone": "gentle" if gentle else "direct",
+        }
+    return None
+
+
+def write_coach_note(conn, week_start) -> bool:
+    tone = conn.execute(
+        "SELECT coalesce(settings->>'coach_tone', 'direct') FROM users WHERE id = %s",
+        (USER_ID,)).fetchone()[0]
+    facts = coach_facts(conn, week_start)
+    if facts is None:
+        conn.execute(
+            """UPDATE coach_notes SET status = 'failed', observation = %s, updated_at = now()
+                WHERE user_id = %s AND week_start = %s AND status = 'requested'""",
+            ("Nothing to coach on yet: add an aim, or log an entry this week.", USER_ID, week_start))
+        conn.commit()
+        return False
+    note = llm_coach(facts, tone)
+    if note is None:
+        conn.execute(
+            """INSERT INTO coach_notes (user_id, week_start, status, facts)
+               VALUES (%s, %s, 'failed', %s)
+               ON CONFLICT (user_id, week_start) DO UPDATE
+                 SET status = 'failed', facts = EXCLUDED.facts, updated_at = now()""",
+            (USER_ID, week_start, json.dumps(facts, default=str)))
+        conn.commit()
+        return False
+    evidence = [{"segment_id": m["segment_id"], "entry_id": m["entry_id"], "t": m["t"],
+                 "quote": m["said"], "day": m["day"]} for m in note["evidence"]]
+    conn.execute(
+        """INSERT INTO coach_notes (user_id, week_start, status, tone, observation, evidence,
+                                    experiment, checkin, model_outcome, facts)
+           VALUES (%s, %s, 'ready', %s, %s, %s, %s, %s, %s, %s)
+           ON CONFLICT (user_id, week_start) DO UPDATE SET
+             status = 'ready', tone = EXCLUDED.tone, observation = EXCLUDED.observation,
+             evidence = EXCLUDED.evidence, experiment = EXCLUDED.experiment,
+             checkin = EXCLUDED.checkin, model_outcome = EXCLUDED.model_outcome,
+             facts = EXCLUDED.facts, updated_at = now()""",
+        (USER_ID, week_start, note["tone"], note["observation"], json.dumps(evidence),
+         note["experiment"], note["checkin"], note["model_outcome"],
+         json.dumps(facts, default=str)))
+    conn.commit()
+    print(f"[worker] coach note for week of {week_start}: {note['experiment'][:70]}", flush=True)
+    return True
+
+
+def coach_requested(conn) -> bool:
+    """Notes asked for from the Coach page. Cheap to check on every loop."""
+    row = conn.execute(
+        """SELECT week_start FROM coach_notes WHERE user_id = %s AND status = 'requested'
+            ORDER BY updated_at LIMIT 1""", (USER_ID,)).fetchone()
+    if not row:
+        return False
+    try:
+        write_coach_note(conn, row[0])
+    except Exception as e:  # noqa: BLE001 — never leave it 'requested', or it is retried every loop
+        conn.rollback()
+        conn.execute(
+            """UPDATE coach_notes SET status = 'failed', updated_at = now(),
+                      observation = 'The coach hit an error writing this note. Try again shortly.'
+                WHERE user_id = %s AND week_start = %s AND status = 'requested'""",
+            (USER_ID, row[0]))
+        conn.commit()
+        print(f"[worker] coach note failed: {e}", flush=True)
+    return True
+
+
+def coach_weekly(conn) -> None:
+    """The note for the week just finished, once, when there is one to write."""
+    last = conn.execute("SELECT (date_trunc('week', current_date) - interval '7 days')::date").fetchone()[0]
+    done = conn.execute(
+        "SELECT 1 FROM coach_notes WHERE user_id = %s AND week_start = %s", (USER_ID, last)).fetchone()
+    if not done:
+        if not write_coach_note(conn, last):
+            # Nothing to say or the model failed: record it so it is not retried every pass.
+            conn.execute(
+                """INSERT INTO coach_notes (user_id, week_start, status) VALUES (%s, %s, 'failed')
+                   ON CONFLICT (user_id, week_start) DO NOTHING""", (USER_ID, last))
+            conn.commit()
+
+
 def drain_agent_tasks(conn):
     """One dispatch per pass, so a long agent run never blocks indexing."""
     row = claim_agent_task(conn)
@@ -2108,10 +2556,18 @@ def main():
                             score_affect_pending(conn)
                             compile_daily_summaries(conn)
                             compile_weekly_summaries(conn)
+                            coach_weekly(conn)
                         except Exception as e:  # noqa: BLE001
                             conn.rollback()
                             print(f"[worker] summary pass failed: {e}",
                                   file=sys.stderr, flush=True)
+                    try:
+                        if coach_requested(conn):
+                            continue
+                    except Exception as e:  # noqa: BLE001
+                        conn.rollback()
+                        print(f"[worker] coach pass failed: {e}",
+                              file=sys.stderr, flush=True)
                     # Agent dispatches are interactive — somebody is waiting on
                     # the answer — so they get looked at before the indexing
                     # queue, which nobody is watching in real time.

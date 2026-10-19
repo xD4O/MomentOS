@@ -40,7 +40,7 @@ const RATES = {
 };
 
 async function buildInstructions(): Promise<string> {
-  const [recent, concepts, solRow, threads, profile, duePins, story, quiet, oldPins] = await Promise.all([
+  const [recent, concepts, solRow, threads, profile, duePins, story, quiet, oldPins, coach] = await Promise.all([
     db.query(
       `SELECT sol, title, summary, mood, recorded_at::date AS day
        FROM entries
@@ -115,7 +115,20 @@ async function buildInstructions(): Promise<string> {
        ORDER BY created_at LIMIT 5`,
       [USER_ID]
     ),
+    // The coach's current experiment and the aims it serves (Coach page).
+    db.query(
+      `SELECT (SELECT string_agg(text, '; ' ORDER BY created_at) FROM coach_aims
+                WHERE user_id = $1 AND archived_at IS NULL) AS aims,
+              n.experiment, n.user_outcome, n.week_start::text
+         FROM (SELECT 1) x
+         LEFT JOIN LATERAL (
+           SELECT experiment, user_outcome, week_start FROM coach_notes
+            WHERE user_id = $1 AND status = 'ready' AND experiment IS NOT NULL
+            ORDER BY week_start DESC LIMIT 1) n ON true`,
+      [USER_ID]
+    ),
   ]);
+  const co = coach.rows[0];
 
   const enabled = await tiers();
   const on = AGENTS.filter((a) => enabled[a.id] === "ask");
@@ -187,7 +200,10 @@ GONE QUIET — came up repeatedly, not lately:
 ${quiet.rows.map((q) => `- ${q.name} (${q.n} entries, last ${q.days} days ago)`).join("\n") || "- none"}
 OLD REMINDERS — pinned over a month ago with no date, never closed:
 ${oldPins.rows.map((p) => `- ${p.text} (${p.days} days)`).join("\n") || "- none"}
-At most ONE of these per session, and only where it fits what they are
+THEIR AIMS (what they want to get better at): ${co?.aims || "none set"}
+THIS WEEK'S COACHING EXPERIMENT: ${co?.experiment ? `${co.experiment}${co.user_outcome ? ` (they marked it: ${co.user_outcome})` : ""}` : "none"}
+At most ONE of these per session — a quiet topic, an old reminder, or how the
+experiment is going — and only where it fits what they are
 already talking about: ask once, lightly, whether it is done, parked or still
 on ("SANS training hasn't come up in a month — still on?"). If they say it is
 done or dropped, close the reminder (list_pins, then update_pin). Never list

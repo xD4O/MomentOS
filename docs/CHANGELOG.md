@@ -7,6 +7,18 @@ All notable changes to MomentOS are recorded here. Format follows
 
 ### Added
 
+- **Coach.** Set what you want to get better at (Coach page), and once a
+  week the coach writes a short note: one observation, backed by the quoted
+  moments it relies on; one small experiment for the week ahead; and a
+  check-in on the last one, which you can mark did it / partly / didn't.
+  Direct by default, gentle on request, and always gentle in a heavy week,
+  when it eases off and points to talking to someone (988 in the US).
+  Everything countable is counted in code; the model only words it, and
+  cites only moments it was offered. It reads your words over the reminder
+  list: a loop you said was done is shown as stale reminders to clear, never
+  as a step to take again. Runs locally on `DEBRIEF_MODEL`. The voice agent
+  knows your aims and the current experiment and may ask about it, once, when
+  it fits. Aims and notes are in the export.
 - **A topic's history.** A topic's page shows entries per week across the
   whole journal, so when it came up and when it stopped reads at a glance.
 - **"A month ago" on the timeline.** A sidebar widget showing the entry

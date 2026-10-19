@@ -1982,3 +1982,25 @@ html[data-pulse="smooth"] {
 .then .then-topics { margin: 6px 0 0; font-size: .82rem; color: var(--text); overflow-wrap: anywhere; }
 .then .then-topics a { color: var(--text); text-decoration: none; border-bottom: 1px dotted var(--line); }
 .then .then-topics a:hover { color: var(--text-bright); }
+
+/* Coach */
+.coach-grid { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 18px; align-items: start; }
+@media (max-width: 960px) { .coach-grid { grid-template-columns: minmax(0, 1fr); } }
+.coach-note { padding: 14px 18px 16px; }
+.coach-note.latest { border-color: var(--line); }
+.coach-obs { color: var(--text-bright); font-size: 1rem; line-height: 1.55; margin: 6px 0 10px; max-width: 70ch; }
+.coach-checkin { color: var(--text); font-size: .9rem; margin: 4px 0 10px; padding-bottom: 10px; border-bottom: 1px solid var(--line-dim); }
+.coach-evidence { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
+.coach-quote { display: block; color: var(--text); font-size: .86rem; text-decoration: none; border: none;
+  border-left: 2px solid var(--line); padding: 2px 0 2px 10px; overflow-wrap: anywhere; }
+.coach-quote:hover { color: var(--text-bright); border-left-color: var(--cyan); }
+.coach-exp { border: 1px solid var(--hair-warm, var(--line)); background: rgba(255, 180, 84, 0.05); padding: 10px 12px; }
+.coach-exp p { color: var(--text-bright); margin: 4px 0 10px; font-size: .98rem; }
+.coach-history > summary { list-style: none; padding: 12px 16px 9px; }
+.coach-history > summary::-webkit-details-marker { display: none; }
+.coach-history > div { padding: 0 12px 12px; }
+.coach-aims { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.coach-aims li { display: flex; align-items: center; gap: 8px; }
+.coach-aims .aim-text { flex: 1; min-width: 0; text-align: left; background: none; border: none; color: var(--text-bright);
+  font-size: .92rem; padding: 4px 0; cursor: text; overflow-wrap: anywhere; }
+.coach-aims .aim-text:hover { color: var(--cyan); }

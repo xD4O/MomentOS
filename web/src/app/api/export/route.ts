@@ -39,7 +39,7 @@ export async function GET() {
   // list with the other names each topic has gone by. Embeddings are left out
   // (derived, and rebuildable from the text).
   const q = (sql: string) => db.query(sql, [USER_ID]).then((r) => r.rows);
-  const [pins, profile, threads, days, weeks, story, topics] = await Promise.all([
+  const [pins, profile, threads, days, weeks, story, topics, aims, coach] = await Promise.all([
     q(`SELECT id, kind, text, due_on::text, status, source, source_entry_id, created_at, updated_at
          FROM pins WHERE user_id = $1 AND deleted_at IS NULL ORDER BY created_at`),
     q(`SELECT category, fact, source, source_entry_id, created_at
@@ -54,6 +54,9 @@ export async function GET() {
          FROM story_topics WHERE user_id = $1 ORDER BY ord`),
     q(`SELECT name, kind, aliases, created_at
          FROM concepts WHERE user_id = $1 ORDER BY lower(name)`),
+    q(`SELECT text, created_at, archived_at FROM coach_aims WHERE user_id = $1 ORDER BY created_at`),
+    q(`SELECT week_start::text, tone, observation, evidence, experiment, checkin, model_outcome, user_outcome
+         FROM coach_notes WHERE user_id = $1 AND status = 'ready' ORDER BY week_start`),
   ]);
 
   const archive = new ZipArchive({ zlib: { level: 1 } });
@@ -72,7 +75,8 @@ export async function GET() {
       });
       archive.append(
         JSON.stringify(
-          { reminders: pins, profile, threads, day_reports: days, debriefs: weeks, life_story: story, topics },
+          { reminders: pins, profile, threads, day_reports: days, debriefs: weeks, life_story: story, topics,
+            coach: { aims, notes: coach } },
           null,
           2
         ),

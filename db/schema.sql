@@ -287,3 +287,39 @@ ALTER TABLE entries ADD CONSTRAINT entries_kind_check
 -- it, and replays the earlier exchange into the prompt where it doesn't.
 ALTER TABLE agent_tasks ADD COLUMN IF NOT EXISTS parent_id uuid
   REFERENCES agent_tasks(id) ON DELETE SET NULL;
+
+-- Coach. What the owner wants to get better at, in their words; the weekly
+-- coaching pass reads entries against these and nothing else, so it never
+-- invents goals for them.
+CREATE TABLE IF NOT EXISTS coach_aims (
+  id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id     uuid NOT NULL REFERENCES users(id),
+  text        text NOT NULL,
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  archived_at timestamptz
+);
+CREATE INDEX IF NOT EXISTS coach_aims_live ON coach_aims (user_id) WHERE archived_at IS NULL;
+
+-- One coaching note per week: an observation backed by quoted moments, one
+-- experiment for the week ahead, and a check-in on the previous experiment.
+-- status 'requested' is a note asked for from the page, written by the worker.
+CREATE TABLE IF NOT EXISTS coach_notes (
+  id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id       uuid NOT NULL REFERENCES users(id),
+  week_start    date NOT NULL,
+  status        text NOT NULL DEFAULT 'ready'
+                CHECK (status IN ('requested','ready','failed')),
+  tone          text NOT NULL DEFAULT 'direct' CHECK (tone IN ('direct','gentle')),
+  observation   text,
+  -- [{segment_id, entry_id, t, quote}] — only moments the facts offered
+  evidence      jsonb NOT NULL DEFAULT '[]',
+  experiment    text,
+  checkin       text,
+  -- the model's read of how the previous experiment went, and the owner's own
+  model_outcome text CHECK (model_outcome IN ('done','partly','not','unclear')),
+  user_outcome  text CHECK (user_outcome IN ('done','partly','not','skip')),
+  facts         jsonb,
+  created_at    timestamptz NOT NULL DEFAULT now(),
+  updated_at    timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (user_id, week_start)
+);

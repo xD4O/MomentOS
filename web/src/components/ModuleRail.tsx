@@ -30,6 +30,7 @@ const GROUPS: { title: string; mods: Mod[] }[] = [
     title: "Analysis",
     mods: [
       { href: "/agents", gx: "⧉", label: "Agents" },
+      { href: "/coach", gx: "↗", label: "Coach" },
       { href: "/debriefs", gx: "◈", label: "Debriefs" },
       { href: "/stats", gx: "▲", label: "Telemetry" },
       { href: "/starmap", gx: "✧", label: "Starmap" },
