@@ -36,6 +36,8 @@ function daysAgo(iso?: string) {
   return d <= 0 ? "today" : d === 1 ? "1 day ago" : `${d} days ago`;
 }
 
+const fetchVault = async () => (await fetch("/api/vault", { cache: "no-store" })).json();
+
 export default function VaultPage() {
   const [trash, setTrash] = useState<Row[]>([]);
   const [archive, setArchive] = useState<Row[]>([]);
@@ -45,17 +47,21 @@ export default function VaultPage() {
   const [purging, setPurging] = useState(false);
   const [note, setNote] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    const res = await fetch("/api/vault", { cache: "no-store" });
-    const d = await res.json();
+  const apply = useCallback((d: { trash?: Row[]; archive?: Row[] }) => {
     setTrash(d.trash ?? []);
     setArchive(d.archive ?? []);
     setSel(new Set());
   }, []);
 
+  const load = useCallback(async () => apply(await fetchVault()), [apply]);
+
   useEffect(() => {
-    load();
-  }, [load]);
+    let live = true;
+    fetchVault().then((d) => live && apply(d));
+    return () => {
+      live = false;
+    };
+  }, [apply]);
 
   const act = async (id: string, action: string, label: string) => {
     setBusy(id);

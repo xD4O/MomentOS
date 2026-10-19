@@ -38,18 +38,29 @@ export default function ProfilePage() {
   const [newCat, setNewCat] = useState("context");
   const [newThread, setNewThread] = useState("");
 
-  const load = useCallback(async () => {
-    const [p, t] = await Promise.all([
+  const fetchAll = () =>
+    Promise.all([
       fetch("/api/profile").then((r) => r.json()),
       fetch("/api/threads").then((r) => r.json()),
     ]);
+
+  const load = useCallback(async () => {
+    const [p, t] = await fetchAll();
     setFacts(p.facts);
     setThreads(t.threads);
   }, []);
 
   useEffect(() => {
-    load();
-  }, [load]);
+    let live = true;
+    fetchAll().then(([p, t]) => {
+      if (!live) return;
+      setFacts(p.facts);
+      setThreads(t.threads);
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
 
   const addFact = async () => {
     if (!newFact.trim()) return;
