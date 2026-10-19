@@ -7,6 +7,8 @@ All notable changes to MomentOS are recorded here. Format follows
 
 ### Added
 
+- **A topic's history.** A topic's page shows entries per week across the
+  whole journal, so when it came up and when it stopped reads at a glance.
 - **"A month ago" on the timeline.** A sidebar widget showing the entry
   from about a month back (or a week, if there is none), and which of its
   topics are still coming up and which have not come up since. On by default

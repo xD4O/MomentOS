@@ -2,6 +2,8 @@ import Link from "next/link";
 import { localDay } from "@/lib/when";
 import { db, USER_ID } from "@/lib/db";
 import MergeConcept from "@/components/MergeConcept";
+import { DayBars } from "@/components/charts";
+import { CHART } from "@/lib/mood";
 
 export const dynamic = "force-dynamic";
 
@@ -34,6 +36,24 @@ export default async function ConceptPage({
      ORDER BY e.recorded_at DESC`,
     [id, USER_ID]
   );
+
+  // One bar per journal week: when it came up, and whether it still does.
+  const { rows: weeks } = await db.query<{ day: string; value: number }>(
+    `SELECT g.w::date::text AS day,
+            (SELECT count(*)::int FROM entry_concepts ec
+               JOIN entries e ON e.id = ec.entry_id AND e.deleted_at IS NULL
+              WHERE ec.concept_id = $1
+                AND date_trunc('week', e.recorded_at)::date = g.w::date) AS value
+       FROM users u,
+            generate_series(date_trunc('week', u.journal_started_on),
+                            date_trunc('week', current_date), '7 days') g(w)
+      WHERE u.id = $2
+      ORDER BY 1`,
+    [id, USER_ID]
+  );
+  const KIND_COLOR: Record<string, string> = {
+    project: CHART.amber, person: CHART.cyan, idea: CHART.violet, theme: CHART.violet, place: CHART.green,
+  };
 
   const { rows: others } = await db.query<{ id: string; name: string; kind: string }>(
     `SELECT id, name, kind FROM concepts WHERE user_id = $1 AND id <> $2 ORDER BY lower(name)`,
@@ -78,6 +98,15 @@ export default async function ConceptPage({
           <MergeConcept id={id} name={concept.name} kind={concept.kind} options={others} />
         </span>
       </div>
+
+      {entries.length > 1 && (
+        <section className="panel mb-6" style={{ padding: "14px 16px 12px" }}>
+          <div className="panel-hd">
+            <span className="label">Entries per week</span>
+          </div>
+          <DayBars data={weeks} color={KIND_COLOR[concept.kind] ?? "#8A93A6"} unit="entries that week" />
+        </section>
+      )}
 
       <ul className="flex flex-col gap-2">
         {entries.map((e) => (
