@@ -7,6 +7,13 @@ All notable changes to MomentOS are recorded here. Format follows
 
 ### Added
 
+- **People.** A page listing everyone in the log, most recently mentioned
+  first: how many entries they come up in, when you last mentioned them, the
+  last thing you said about them (linked to that moment), and open reminders
+  that name them. Mentions are found by name in what you said, aliases
+  included, not only in entries the model tagged.
+- **Correcting topics.** A topic's page can change its kind (a company tagged
+  as a person) or remove it as a topic; entries are untouched.
 - **Topics coming and going.** The Catalog opens with what is new in the
   last 21 days and what has gone quiet: topics that came up at least twice
   and not in 21 days ("SANS training · 31d ago").

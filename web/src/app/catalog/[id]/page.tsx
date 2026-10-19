@@ -71,7 +71,7 @@ export default async function ConceptPage({
           </span>
         )}
         <span className="ml-auto">
-          <MergeConcept id={id} name={concept.name} options={others} />
+          <MergeConcept id={id} name={concept.name} kind={concept.kind} options={others} />
         </span>
       </div>
 

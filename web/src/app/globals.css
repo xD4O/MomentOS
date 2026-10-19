@@ -1948,3 +1948,15 @@ html[data-pulse="smooth"] {
   .db-nums { grid-column: 1 / -1; flex-wrap: wrap; }
   .db-body { padding-left: 0; }
 }
+
+/* People: one row per person. */
+.people-list { list-style: none; margin: 0; padding: 4px 16px; }
+.people-list li { padding: 12px 0; border-bottom: 1px solid var(--line-dim); display: flex; flex-direction: column; gap: 6px; }
+.people-list li:last-child { border-bottom: none; }
+.people-list li.quiet .name { color: var(--dim); }
+.people-list .who { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; }
+.people-list .name { color: var(--text-bright); text-decoration: none; border: none; font-size: 1rem; }
+.people-list .said { color: var(--text); text-decoration: none; border: none; font-size: .88rem; overflow-wrap: anywhere; }
+.people-list .said:hover { color: var(--text-bright); }
+.people-list .open { display: flex; flex-wrap: wrap; gap: 6px; }
+.people-list .open .chip { white-space: normal; text-transform: none; letter-spacing: .02em; }

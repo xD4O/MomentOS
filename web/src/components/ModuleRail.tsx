@@ -20,6 +20,7 @@ const GROUPS: { title: string; mods: Mod[] }[] = [
       { href: "/", gx: "≡", label: "Timeline" },
       { href: "/search", gx: "⌕", label: "Search" },
       { href: "/catalog", gx: "▦", label: "Catalog" },
+      { href: "/people", gx: "☺", label: "People" },
       { href: "/calendar", gx: "▤", label: "Calendar" },
       { href: "/pins", gx: "✦", label: "Pins" },
       { href: "/vault", gx: "⛁", label: "Vault" },
