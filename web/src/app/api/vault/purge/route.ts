@@ -10,9 +10,10 @@ export const runtime = "nodejs";
  *   - only rows with deleted_at set can be purged, so nothing on the timeline
  *     or in the archive can be destroyed by a stray request
  *   - scoped to USER_ID
- *   - segments, annotations and entry_concepts cascade; pins, threads,
- *     profile_facts and story_topics keep their rows with a null source;
- *     topics no remaining entry mentions are removed
+ *   - segments, annotations and entry_concepts cascade; profile facts and
+ *     open loops drawn from the entries are deleted with them; pins and
+ *     story_topics keep their rows with a null source; topics no remaining
+ *     entry mentions are removed
  *   - media objects are removed after the row, and a storage failure does not
  *     fail the request — a stray object is recoverable, a half-deleted row is
  *     not.
@@ -45,10 +46,24 @@ export async function POST(req: NextRequest) {
       { status: 404 }
     );
 
+  // What the agent learned from these entries goes with them: profile facts
+  // and open loops. Their link to the entry is nulled when it is deleted, so
+  // they have to go first. Reminders stay — they are things you asked to be
+  // reminded of, not things inferred about you.
+  const doomedIds = doomed.map((d) => d.id);
+  await db.query(
+    `DELETE FROM profile_facts WHERE user_id = $2 AND source_entry_id = ANY($1::uuid[])`,
+    [doomedIds, USER_ID]
+  );
+  await db.query(
+    `DELETE FROM threads WHERE user_id = $2 AND source_entry_id = ANY($1::uuid[])`,
+    [doomedIds, USER_ID]
+  );
+
   const { rowCount } = await db.query(
     `DELETE FROM entries
       WHERE id = ANY($1::uuid[]) AND user_id = $2 AND deleted_at IS NOT NULL`,
-    [doomed.map((d) => d.id), USER_ID]
+    [doomedIds, USER_ID]
   );
 
   // Topics that only those entries mentioned — a person's name, say — would

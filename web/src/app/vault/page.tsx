@@ -94,8 +94,10 @@ export default function VaultPage() {
     if (ids.length === 0) return;
     const ok = window.confirm(
       `Permanently delete ${ids.length} ${ids.length === 1 ? "entry" : "entries"}?\n\n` +
-        "This removes the transcript, the video or audio file, and the entry " +
-        "itself. It cannot be undone."
+        "This removes the transcript, the video or audio file, the entry " +
+        "itself, and what the agent learned from it (profile facts, open " +
+        "loops, topics no other entry mentions). Reminders you set are kept. " +
+        "It cannot be undone."
     );
     if (!ok) return;
     setPurging(true);
