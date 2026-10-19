@@ -370,6 +370,34 @@ def resolve_due(phrase: str | None, today: _dt.date) -> str | None:
     return None
 
 
+# Rephrasings of a known fact sit within 0.15 of it under nomic-embed-text;
+# distinct facts about the same subject start around 0.20.
+FACT_DUP_DISTANCE = 0.18
+
+_PIN_STOP = {
+    "a", "an", "the", "to", "for", "of", "on", "in", "with", "and", "or", "my",
+    "i", "me", "it", "this", "that", "is", "be", "do", "up", "about", "at", "by",
+    "from", "into", "some", "more", "get", "go", "make", "need", "should", "will",
+    "goal", "reminder", "remind", "note", "save",
+}
+
+
+def _pin_stems(s: str) -> set[str]:
+    words = re.sub(r"[^a-z0-9\s]", " ", s.lower()).split()
+    return {re.sub(r"(ing|ed|es|s)$", "", w) or w
+            for w in words if len(w) > 1 and w not in _PIN_STOP}
+
+
+def same_pin(a: str, b: str) -> bool:
+    """Whether two reminders say the same thing in different words ("Goal:
+    Sell Memento to afford the Tesla Roadster." and "sell Memento to afford
+    the Tesla Roadster"). Embeddings are too noisy on texts this short."""
+    x, y = _pin_stems(a), _pin_stems(b)
+    if len(x) < 2 or len(y) < 2:
+        return a.strip().lower() == b.strip().lower()
+    return len(x & y) / min(len(x), len(y)) >= 0.75
+
+
 def reflect_entry(conn, entry_id, transcript: str):
     """Rapport pass (plan §5): after indexing, update open threads and the
     profile from what was said. Best-effort; every output is user-editable."""
@@ -413,7 +441,12 @@ def reflect_entry(conn, entry_id, transcript: str):
         f"Today is {today[0]} ({today[1].strip()}). Upcoming dates for "
         f"resolving relative day names: {week}. "
         "Given a new journal entry transcript, the currently OPEN THREADS "
-        "(unresolved loops worth following up), and the KNOWN PROFILE, return JSON:\n"
+        "(unresolved loops worth following up), and the KNOWN PROFILE, return JSON. "
+        "If the transcript has 'You:' and 'Assistant:' lines, facts, open loops "
+        "and pins come ONLY from what 'You' said; the assistant's lines are just "
+        "context (its weather reports and summaries say nothing about the "
+        "journaler). When the assistant confirms it saved something ('Reminder "
+        "set', 'pinned', 'noted'), that pin already exists: do not add it again.\n"
         '  "resolve": array of thread ids (e.g. ["T0"]) that this entry clearly '
         "resolves or makes obsolete. Empty if none.\n"
         '  "open": up to 2 NEW objects {"title" (max 8 words), "detail" (one '
@@ -472,12 +505,14 @@ def reflect_entry(conn, entry_id, transcript: str):
         title = str(t.get("title", "")).strip()[:120]
         if not title:
             continue
-        dup = conn.execute(
-            """SELECT 1 FROM threads WHERE user_id=%s AND status='open'
-               AND deleted_at IS NULL AND lower(title) = lower(%s)""",
-            (USER_ID, title),
-        ).fetchone()
-        if dup:
+        # Against every loop open before this pass too, so resolving a loop
+        # and reopening it reworded ("GenTech AI Startup Progress") is a no-op.
+        current = [r[0] for r in conn.execute(
+            """SELECT title FROM threads WHERE user_id=%s AND status='open'
+               AND deleted_at IS NULL""",
+            (USER_ID,),
+        ).fetchall()]
+        if any(same_pin(title, x) for x in current + [t[1] for t in open_threads]):
             continue
         conn.execute(
             """INSERT INTO threads (user_id, title, detail, source_entry_id)
@@ -486,6 +521,19 @@ def reflect_entry(conn, entry_id, transcript: str):
              entry_id),
         )
         opened += 1
+
+    # Facts saved while embedding was unavailable have none, and the
+    # near-duplicate check below cannot see them; fill them in first.
+    missing = conn.execute(
+        """SELECT id, fact FROM profile_facts
+           WHERE user_id = %s AND deleted_at IS NULL AND embedding IS NULL""",
+        (USER_ID,),
+    ).fetchall()
+    if missing:
+        embs = embed_texts([m[1] for m in missing])
+        for (fid, _), e in zip(missing, embs or []):
+            conn.execute("UPDATE profile_facts SET embedding = %s::vector WHERE id = %s",
+                         (json.dumps(e), fid))
 
     added = 0
     for f in (out.get("facts") or [])[:3]:
@@ -501,8 +549,8 @@ def reflect_entry(conn, entry_id, transcript: str):
             dup = conn.execute(
                 """SELECT 1 FROM profile_facts
                    WHERE user_id=%s AND deleted_at IS NULL AND embedding IS NOT NULL
-                     AND embedding <=> %s::vector < 0.35 LIMIT 1""",
-                (USER_ID, vec),
+                     AND embedding <=> %s::vector < %s LIMIT 1""",
+                (USER_ID, vec, FACT_DUP_DISTANCE),
             ).fetchone()
         else:
             dup = conn.execute(
@@ -528,12 +576,12 @@ def reflect_entry(conn, entry_id, transcript: str):
             continue
         due = resolve_due(str(p.get("due_phrase") or ""), today_date)
         kind = "reminder" if (due or str(p.get("kind")) == "reminder") else "note"
-        dup = conn.execute(
-            """SELECT 1 FROM pins WHERE user_id=%s AND deleted_at IS NULL
-               AND status='active' AND lower(text) = lower(%s)""",
-            (USER_ID, text),
-        ).fetchone()
-        if dup:
+        active = [r[0] for r in conn.execute(
+            """SELECT text FROM pins WHERE user_id=%s AND deleted_at IS NULL
+               AND status='active'""",
+            (USER_ID,),
+        ).fetchall()]
+        if any(same_pin(text, a) for a in active):
             continue
         conn.execute(
             """INSERT INTO pins (user_id, kind, text, due_on, source_entry_id)
@@ -1457,10 +1505,10 @@ def process_live_session(conn, entry_id, media_uri):
     full_text = " ".join(texts)
     fallback_title = " ".join(full_text.split()[:8]) + (
         "…" if len(full_text.split()) > 8 else "")
-    # Labelled turns, so the model can tell the person from the assistant.
-    meta = llm_metadata("\n".join(
-        f"{'You' if s[4] == 'user' else 'Assistant'}: {s[3]}" for s in seg),
-        top_concept_names(conn)) or {}
+    # Labelled turns, so the models can tell the person from the assistant.
+    labelled = "\n".join(
+        f"{'You' if s[4] == 'user' else 'Assistant'}: {s[3]}" for s in seg)
+    meta = llm_metadata(labelled, top_concept_names(conn)) or {}
     duration = seg[-1][2] if seg else None
 
     thumb_uri = None
@@ -1504,7 +1552,7 @@ def process_live_session(conn, entry_id, media_uri):
     save_concepts(conn, entry_id, meta.get("concepts") or [])
     save_agent_flags(conn, entry_id, meta.get("flags") or [])
     conn.commit()
-    reflect_entry(conn, entry_id, full_text)
+    reflect_entry(conn, entry_id, labelled)
     print(f"[worker] indexed live session {entry_id}: {len(seg)} turns, "
           f"media={'yes' if media_uri else 'no'}, "
           f"emb={'yes' if embeddings else 'no'}", flush=True)

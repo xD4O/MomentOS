@@ -109,7 +109,7 @@ export default function ProfilePage() {
         Nothing here is hidden from you.
       </p>
 
-      <div className="grid gap-6 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <section className="panel self-start">
           <div className="panel-hd" style={{ padding: "12px 14px 9px", margin: 0 }}><span className="label">
             Open Threads · {open.length}
@@ -143,7 +143,7 @@ export default function ProfilePage() {
                 onChange={(e) => setNewThread(e.target.value)}
                 onKeyDown={(e) => e.key === "Enter" && addThread()}
                 placeholder="Add an open loop to follow up…"
-                className="mono flex-1 px-3 py-1.5 text-sm outline-none"
+                className="mono min-w-0 flex-1 px-3 py-1.5 text-sm outline-none"
                 style={{ background: "var(--panel-2)", border: "1px solid var(--line-dim)", color: "var(--text-bright)" }}
               />
               <button className="btn" style={{ padding: ".3em .9em" }} onClick={addThread}>
@@ -221,7 +221,7 @@ export default function ProfilePage() {
                 onChange={(e) => setNewFact(e.target.value)}
                 onKeyDown={(e) => e.key === "Enter" && addFact()}
                 placeholder="Tell the agent something it should know…"
-                className="mono flex-1 px-3 py-1.5 text-sm outline-none"
+                className="mono min-w-0 flex-1 px-3 py-1.5 text-sm outline-none"
                 style={{ background: "var(--panel-2)", border: "1px solid var(--line-dim)", color: "var(--text-bright)" }}
               />
               <button className="btn" style={{ padding: ".3em .9em" }} onClick={addFact}>

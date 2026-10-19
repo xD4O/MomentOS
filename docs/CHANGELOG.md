@@ -116,6 +116,19 @@ All notable changes to MomentOS are recorded here. Format follows
 
 ### Fixed
 
+- **The profile and reminders no longer pick up the assistant's words.**
+  Reflection read live sessions without knowing who spoke, so the
+  assistant's weather reports became "values" and its own "Reminder set…"
+  became a second, reworded reminder. It now gets labelled turns and takes
+  facts, loops and reminders only from yours. Reworded duplicates are caught:
+  facts by embedding distance (tightened to 0.18, and facts saved without an
+  embedding get one), reminders and open loops by word overlap. 9 duplicate
+  or assistant-sourced facts and 2 duplicate reminders were cleared (facts
+  soft-deleted, reminders dismissed).
+- **Phone layout.** Page subtitles wrap instead of pushing Search, Pins and
+  Profile sideways, and Profile's panels and inputs fit a phone.
+- **Time capsules** can be sealed to tomorrow in the evening; the earliest
+  date was computed in UTC.
 - **One topic, one name.** Topics were split across spellings and variants
   ("Memento", "Memento app", "Momentos", "video journal app"). New mentions
   are matched against existing names and aliases, ignoring case,

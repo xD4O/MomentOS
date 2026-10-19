@@ -1960,3 +1960,8 @@ html[data-pulse="smooth"] {
 .people-list .said:hover { color: var(--text-bright); }
 .people-list .open { display: flex; flex-wrap: wrap; gap: 6px; }
 .people-list .open .chip { white-space: normal; text-transform: none; letter-spacing: .02em; }
+
+/* Page subtitles wrap on a phone instead of pushing the page sideways. */
+@media (max-width: 720px) {
+  .view-hd .label { white-space: normal; }
+}
