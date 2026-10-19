@@ -123,6 +123,10 @@ All notable changes to MomentOS are recorded here. Format follows
 
 ### Fixed
 
+- **Entry times are local.** Timeline and entry stamps were UTC
+  ("2026-10-09 · 03:56Z" for an entry made at 11:56 pm on the 8th), so an
+  evening entry showed under the next day, against its own Sol, the calendar
+  and the video's own time overlay. They now read "2026-10-08 · 23:56 EDT".
 - **The profile and reminders no longer pick up the assistant's words.**
   Reflection read live sessions without knowing who spoke, so the
   assistant's weather reports became "values" and its own "Reminder set…"

@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { db, USER_ID } from "@/lib/db";
+import { stamp } from "@/lib/when";
 import ArchiveOrbit from "@/components/ArchiveOrbit";
 import { rl } from "@/lib/reveal";
 import { Fragment, type ReactNode } from "react";
@@ -55,9 +56,7 @@ function fmtDuration(s: number | null) {
   ).padStart(2, "0")}`;
 }
 
-function fmtWhen(d: Date) {
-  return d.toISOString().slice(0, 16).replace("T", " · ") + "Z";
-}
+const fmtWhen = (d: Date) => stamp(d);
 
 function StatusChip({ status }: { status: string }) {
   if (status === "indexed") return <span className="chip dim">indexed</span>;

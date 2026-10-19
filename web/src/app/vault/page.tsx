@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { localDay } from "@/lib/when";
 import Link from "next/link";
 import { rl } from "@/lib/reveal";
 
@@ -244,7 +245,7 @@ export default function VaultPage() {
 
               <span className="rec-meta">
                 <span className="stamp">
-                  {new Date(e.recorded_at).toISOString().slice(0, 10)}
+                  {localDay(e.recorded_at)}
                 </span>
                 <span className="stamp dur">{fmtDuration(e.duration_s)}</span>
                 <span style={{ display: "flex", gap: 6 }}>

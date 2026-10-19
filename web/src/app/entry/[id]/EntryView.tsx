@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { stamp } from "@/lib/when";
 import { useRouter } from "next/navigation";
 import HudOverlay from "@/components/HudOverlay";
 import { rl } from "@/lib/reveal";
@@ -209,7 +210,7 @@ export default function EntryView({
         <h1>Entry</h1>
         <span className="sub">
           Sol {String(entry.sol).padStart(3, "0")} ·{" "}
-          {entry.recorded_at.slice(0, 16).replace("T", " ")}Z
+          {stamp(entry.recorded_at)}
         </span>
         <span className="spacer" />
         {entry.status === "indexed" ? (

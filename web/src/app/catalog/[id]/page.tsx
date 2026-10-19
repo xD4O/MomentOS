@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { localDay } from "@/lib/when";
 import { db, USER_ID } from "@/lib/db";
 import MergeConcept from "@/components/MergeConcept";
 
@@ -114,7 +115,7 @@ export default async function ConceptPage({
                 )}
               </span>
               <span className="label">
-                {new Date(e.recorded_at).toISOString().slice(0, 10)}
+                {localDay(e.recorded_at)}
               </span>
             </Link>
           </li>
