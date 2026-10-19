@@ -13,23 +13,30 @@ type Pin = {
   source: string;
   source_entry_id: string | null;
   created: string;
+  age_days: number;
   overdue: boolean;
   due_today: boolean;
 };
+
+/** Undated notes older than this are asked about instead of listed with the rest. */
+const STALE_DAYS = 30;
+
+const fetchPins = async (): Promise<Pin[]> => (await (await fetch("/api/pins")).json()).pins;
 
 export default function PinsPage() {
   const [pins, setPins] = useState<Pin[]>([]);
   const [text, setText] = useState("");
   const [due, setDue] = useState("");
 
-  const load = useCallback(async () => {
-    const res = await fetch("/api/pins");
-    setPins((await res.json()).pins);
-  }, []);
+  const load = useCallback(async () => setPins(await fetchPins()), []);
 
   useEffect(() => {
-    load();
-  }, [load]);
+    let live = true;
+    fetchPins().then((p) => live && setPins(p));
+    return () => {
+      live = false;
+    };
+  }, []);
 
   const add = async () => {
     if (!text.trim()) return;
@@ -55,7 +62,11 @@ export default function PinsPage() {
   const active = pins.filter((p) => p.status === "active");
   const overdue = active.filter((p) => p.overdue);
   const upcoming = active.filter((p) => !p.overdue && p.due_on);
-  const notes = active.filter((p) => !p.due_on);
+  const undated = active.filter((p) => !p.due_on);
+  const notes = undated.filter((p) => p.age_days <= STALE_DAYS);
+  // Old notes nobody has acted on bury the current ones. They are asked
+  // about, oldest first, rather than listed as if they were live.
+  const stale = undated.filter((p) => p.age_days > STALE_DAYS).sort((a, b) => b.age_days - a.age_days);
   const closed = pins.filter((p) => p.status !== "active");
 
   const Row = ({ p, i }: { p: Pin; i: number }) => (
@@ -90,7 +101,11 @@ export default function PinsPage() {
           {p.due_on}
         </span>
       )}
-      <span className="label">{p.source}</span>
+      {!p.due_on && p.age_days > STALE_DAYS ? (
+        <span className="label" title={`pinned ${p.created}`}>{p.age_days}d old</span>
+      ) : (
+        <span className="label">{p.source}</span>
+      )}
       <button className="chip cyan" style={{ cursor: "pointer", background: "none" }}
         onClick={() => setStatus(p.id, "done")} title="Mark done">
         ✓
@@ -155,15 +170,32 @@ export default function PinsPage() {
 
       <section className="panel mb-4">
         <div className="panel-hd" style={{ padding: "12px 14px 9px", margin: 0 }}><span className="label">
-          Notes · {notes.length}
+          Notes · {notes.length}{stale.length > 0 && " · last 30 days"}
         </span></div>
         <div className="px-4 py-1">
-          {notes.length === 0 && <p className="label py-2">No pinned notes.</p>}
+          {notes.length === 0 && (
+            <p className="label py-2">
+              {stale.length ? "Nothing pinned in the last 30 days." : "No pinned notes."}
+            </p>
+          )}
           {notes.map((p, i) => (
             <Row key={p.id} p={p} i={overdue.length + upcoming.length + i} />
           ))}
         </div>
       </section>
+
+      {stale.length > 0 && (
+        <details className="panel mb-4 stale-pins">
+          <summary className="panel-hd" style={{ padding: "12px 14px 9px", margin: 0, cursor: "pointer" }}>
+            <span className="label">Still on? · {stale.length} older than {STALE_DAYS} days</span>
+            <span className="spacer" />
+            <span className="label">✓ done · ✕ let it go</span>
+          </summary>
+          <div className="px-4 py-1">
+            {stale.map((p, i) => <Row key={p.id} p={p} i={i} />)}
+          </div>
+        </details>
+      )}
 
       {closed.length > 0 && (
         <section className="panel">

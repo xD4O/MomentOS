@@ -1965,3 +1965,9 @@ html[data-pulse="smooth"] {
 @media (max-width: 720px) {
   .view-hd .label { white-space: normal; }
 }
+
+/* Pins: the "still on?" review of old notes. */
+.stale-pins > summary { list-style: none; display: flex; align-items: baseline; }
+.stale-pins > summary::-webkit-details-marker { display: none; }
+.stale-pins > summary::before { content: "▸"; color: var(--dim); margin-right: 8px; }
+.stale-pins[open] > summary::before { content: "▾"; }

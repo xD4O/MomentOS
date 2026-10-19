@@ -5,6 +5,7 @@ export async function GET() {
   const { rows } = await db.query(
     `SELECT id, kind, text, due_on::text, status, source, source_entry_id,
             created_at::date::text AS created,
+            (current_date - created_at::date)::int AS age_days,
             (due_on IS NOT NULL AND due_on < current_date AND status = 'active') AS overdue,
             (due_on = current_date) AS due_today
      FROM pins

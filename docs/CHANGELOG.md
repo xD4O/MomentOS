@@ -86,6 +86,9 @@ All notable changes to MomentOS are recorded here. Format follows
 
 ### Changed
 
+- **Pins asks about old notes.** Undated notes older than 30 days move into
+  a collapsed "Still on?" section, oldest first with their age, so the notes
+  list holds what is current.
 - **Telemetry covers the whole journal**, not the last 30 days: a calendar of
   every day since Sol 001, entries and minutes per week, when you log (day
   against hour, with a one-line summary), and positivity and energy over
