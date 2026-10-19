@@ -51,6 +51,7 @@ async function buildInstructions(): Promise<string> {
     db.query(
       `SELECT c.name, c.kind, count(*)::int AS n
        FROM concepts c JOIN entry_concepts ec ON ec.concept_id = c.id
+       JOIN entries e ON e.id = ec.entry_id AND e.deleted_at IS NULL
        WHERE c.user_id = $1
        GROUP BY c.id ORDER BY count(*) DESC LIMIT 12`,
       [USER_ID]

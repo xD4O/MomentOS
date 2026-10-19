@@ -127,6 +127,14 @@ All notable changes to MomentOS are recorded here. Format follows
 
 ### Fixed
 
+- **The Starmap is a map again.** Its layout pushed stars apart with a
+  force that barely weakened with distance, so with a hundred stars nearly
+  all of them were pinned along the frame's edges. It is now a
+  Fruchterman–Reingold layout scaled to fit the frame: each entry's topics
+  cluster, and recurring ones bridge the clusters. Labels stay inside the
+  frame, get a dark halo, and move below a star or give way instead of
+  overlapping. The ambient drift no longer moves stars off their places
+  over time.
 - **Entry times are local.** Timeline and entry stamps were UTC
   ("2026-10-09 · 03:56Z" for an entry made at 11:56 pm on the 8th), so an
   evening entry showed under the next day, against its own Sol, the calendar

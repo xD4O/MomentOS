@@ -47,7 +47,7 @@ export default function StarMap() {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     };
     size();
-    const ro = new ResizeObserver(size);
+    const ro = new ResizeObserver(size); // draw() refits the layout every frame
     ro.observe(canvas.parentElement!);
 
     (async () => {
@@ -58,78 +58,103 @@ export default function StarMap() {
         setEmpty(true);
         return;
       }
-      const W = canvas.clientWidth;
-      const H = canvas.clientHeight;
-      // deterministic spiral seed — stable layout per node set
       (window as unknown as { __stars?: React.RefObject<Node[]> }).__stars = nodesRef;
-      nodesRef.current = data.nodes.map((n: Node, i: number) => {
-        const a = i * 2.39996; // golden angle
-        const r = 18 * Math.sqrt(i + 1);
-        return {
-          ...n,
-          x: W / 2 + r * Math.cos(a),
-          y: H / 2 + r * Math.sin(a) * 0.72,
-          vx: 0,
-          vy: 0,
-        };
-      });
+      nodesRef.current = data.nodes.map((n: Node) => ({ ...n, x: 0, y: 0, vx: 0, vy: 0 }));
       edgesRef.current = data.edges;
-      settle();
+      layout(nodesRef.current, edgesRef.current);
     })();
 
     const byId = () => new Map(nodesRef.current.map((n) => [n.id, n]));
 
-    // Synchronous force layout with a cooling schedule — no live physics, so
-    // the layout can never explode. The draw loop only twinkles and drifts.
-    function settle() {
-      const nodes = nodesRef.current;
-      const W = canvas.clientWidth || 900;
-      const H = canvas.clientHeight || 600;
-      const map = byId();
-      const ITER = 320;
-      for (let k = 0; k < ITER; k++) {
-        const alpha = 1 - k / ITER;
-        for (let i = 0; i < nodes.length; i++) {
-          for (let j = i + 1; j < nodes.length; j++) {
-            const a = nodes[i], b = nodes[j];
-            let dx = a.x - b.x, dy = a.y - b.y;
-            const d2 = dx * dx + dy * dy + 60;
-            const f = Math.min(0.4, 1200 / d2) * alpha;
-            dx *= f; dy *= f;
-            a.vx += dx; a.vy += dy;
-            b.vx -= dx; b.vy -= dy;
+    // Layout coordinates live in lx/ly, in a space of their own; every frame
+    // maps them onto the canvas with fit(), so the map fills the frame at any
+    // size and survives a resize. x/y are the on-screen positions.
+    const lay = new Map<string, { lx: number; ly: number }>();
+
+    /**
+     * Fruchterman–Reingold, run once with a cooling schedule.
+     *
+     * The previous layout pushed every pair apart with a force that barely
+     * fell off with distance, so with a hundred stars the repulsion beat the
+     * pull to the centre and everything piled against the clamp at the
+     * frame's edges: a rectangle of dots. Here repulsion is k²/d and pull
+     * along a filament d²/k, with k from the area per star, so they balance;
+     * a gentle gravity keeps unconnected clusters from drifting off.
+     */
+    function layout(nodes: Node[], edges: Edge[]) {
+      const N = nodes.length;
+      const k = Math.sqrt(1 / N) * 0.9; // unit-square layout space
+      const pos = nodes.map((n, i) => {
+        const a = i * 2.39996; // golden-angle spiral seed: stable per node set
+        const r = 0.45 * Math.sqrt((i + 0.5) / N);
+        return { x: r * Math.cos(a), y: r * Math.sin(a), dx: 0, dy: 0 };
+      });
+      const idx = new Map(nodes.map((n, i) => [n.id, i]));
+      const ITER = 400;
+      for (let it = 0; it < ITER; it++) {
+        const temp = 0.08 * (1 - it / ITER) + 0.002;
+        for (const p of pos) { p.dx = 0; p.dy = 0; }
+        for (let i = 0; i < N; i++) {
+          for (let j = i + 1; j < N; j++) {
+            const a = pos[i], b = pos[j];
+            const dx = a.x - b.x, dy = a.y - b.y;
+            const d = Math.max(Math.hypot(dx, dy), 1e-3);
+            const f = (k * k) / d / d;
+            a.dx += dx * f; a.dy += dy * f;
+            b.dx -= dx * f; b.dy -= dy * f;
           }
         }
-        for (const e of edgesRef.current) {
-          const a = map.get(e.a), b = map.get(e.b);
-          if (!a || !b) continue;
-          const dx = b.x - a.x, dy = b.y - a.y;
-          const d = Math.sqrt(dx * dx + dy * dy) || 1;
-          const target = 120 - Math.min(50, e.w * 10);
-          const f = ((d - target) / d) * 0.07 * alpha;
-          a.vx += dx * f; a.vy += dy * f;
-          b.vx -= dx * f; b.vy -= dy * f;
+        for (const e of edges) {
+          const i = idx.get(e.a), j = idx.get(e.b);
+          if (i == null || j == null) continue;
+          const a = pos[i], b = pos[j];
+          const dx = a.x - b.x, dy = a.y - b.y;
+          const d = Math.max(Math.hypot(dx, dy), 1e-3);
+          const f = (d / k) * (0.6 + 0.2 * Math.min(e.w, 4));
+          a.dx -= dx * f; a.dy -= dy * f;
+          b.dx += dx * f; b.dy += dy * f;
         }
-        for (const n of nodes) {
-          const g = Math.max(alpha, 0.35); // centering never fully cools
-          n.vx += (W / 2 - n.x) * 0.022 * g;
-          n.vy += (H / 2 - n.y) * 0.03 * g;
-          const cap = 14 * alpha + 0.5;
-          n.x += Math.max(-cap, Math.min(cap, n.vx));
-          n.y += Math.max(-cap, Math.min(cap, n.vy));
-          n.vx *= 0.55; n.vy *= 0.55;
-          // keep labels inside the frame
-          n.x = Math.max(50, Math.min(W - 50, n.x));
-          n.y = Math.max(34, Math.min(H - 20, n.y));
+        for (const p of pos) {
+          p.dx -= p.x * 1.2 * k * 10;
+          p.dy -= p.y * 1.2 * k * 10;
+          const d = Math.max(Math.hypot(p.dx, p.dy), 1e-9);
+          const step = Math.min(d, temp);
+          p.x += (p.dx / d) * step;
+          p.y += (p.dy / d) * step;
         }
       }
-    };
+      nodes.forEach((n, i) => lay.set(n.id, { lx: pos[i].x, ly: pos[i].y }));
+    }
+
+    /** Map layout space onto the canvas, leaving room for labels. */
+    function fit(W: number, H: number) {
+      const ls = [...lay.values()];
+      if (!ls.length) return;
+      const xs = ls.map((l) => l.lx), ys = ls.map((l) => l.ly);
+      const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+      const padX = Math.min(70, W * 0.12), padTop = 30, padBottom = 18;
+      const sx = (W - 2 * padX) / Math.max(x1 - x0, 1e-6);
+      const sy = (H - padTop - padBottom) / Math.max(y1 - y0, 1e-6);
+      for (const n of nodesRef.current) {
+        const l = lay.get(n.id);
+        if (!l) continue;
+        n.x = padX + (l.lx - x0) * sx;
+        n.y = padTop + (l.ly - y0) * sy;
+      }
+    }
 
     const draw = (t: number) => {
       const W = canvas.clientWidth;
       const H = canvas.clientHeight;
       ctx.clearRect(0, 0, W, H);
+      fit(W, H);
       const map = byId();
+      // Ambient twinkle and a small drift, as a drawing offset only: moving
+      // the stars themselves walked them off their places over time.
+      const at = (n: Node) => ({
+        x: n.x + Math.sin(t / 4600 + n.n + n.y * 0.013) * 1.5,
+        y: n.y + Math.cos(t / 5200 + n.x * 0.011) * 1.2,
+      });
 
       for (const e of edgesRef.current) {
         const a = map.get(e.a), b = map.get(e.b);
@@ -139,36 +164,59 @@ export default function StarMap() {
         ctx.globalAlpha = lit ? 0.5 : Math.min(0.28, 0.07 + e.w * 0.05);
         ctx.strokeStyle = lit ? "#FFB454" : "#59D2DE";
         ctx.lineWidth = lit ? 1.2 : 0.6;
+        const pa = at(a), pb = at(b);
         ctx.beginPath();
-        ctx.moveTo(a.x, a.y);
-        ctx.lineTo(b.x, b.y);
+        ctx.moveTo(pa.x, pa.y);
+        ctx.lineTo(pb.x, pb.y);
         ctx.stroke();
       }
 
+      const hover = hoverRef.current;
+      const labels: { n: Node; x: number; y: number; r: number }[] = [];
       for (const n of nodesRef.current) {
         const color = KIND_COLOR[n.kind] ?? FALLBACK;
         const r = 3 + Math.sqrt(n.n) * 2.6;
-        // ambient drift — decorative only, bounded
-        n.x += Math.sin(t / 4600 + n.y * 0.13) * 0.05;
-        n.y += Math.cos(t / 5200 + n.x * 0.11) * 0.04;
+        const p = at(n);
         const tw = 0.75 + 0.25 * Math.sin(t / 900 + n.x);
         ctx.globalAlpha = 0.16 * tw;
         ctx.fillStyle = color;
         ctx.beginPath();
-        ctx.arc(n.x, n.y, r * 3, 0, 7);
+        ctx.arc(p.x, p.y, r * 3, 0, 7);
         ctx.fill();
         ctx.globalAlpha = 0.95;
         ctx.beginPath();
-        ctx.arc(n.x, n.y, r, 0, 7);
+        ctx.arc(p.x, p.y, r, 0, 7);
         ctx.fill();
-        const hover = hoverRef.current;
-        if ((hover && hover.id === n.id) || n.n >= 2) {
-          ctx.globalAlpha = hover?.id === n.id ? 1 : 0.75;
-          ctx.fillStyle = hover?.id === n.id ? "#EAF0F6" : "#8A93A6";
-          ctx.font = "11px ui-monospace, monospace";
-          ctx.textAlign = "center";
-          ctx.fillText(n.name, n.x, n.y - r - 7);
-        }
+        if (n.n >= 2 || hover?.id === n.id) labels.push({ n, x: p.x, y: p.y, r });
+      }
+
+      // Labels: biggest stars first, kept inside the frame, and skipped where
+      // they would overlap one already drawn. The hovered star always gets one.
+      ctx.font = "11px ui-monospace, monospace";
+      ctx.textAlign = "center";
+      labels.sort((a, b) => Number(b.n.id === hover?.id) - Number(a.n.id === hover?.id) || b.n.n - a.n.n);
+      const placed: [number, number, number, number][] = [];
+      for (const l of labels) {
+        const w = ctx.measureText(l.n.name).width;
+        const cx = Math.max(w / 2 + 4, Math.min(W - w / 2 - 4, l.x));
+        const isHover = l.n.id === hover?.id;
+        const boxAt = (cy: number): [number, number, number, number] => [cx - w / 2 - 5, cy - 11, cx + w / 2 + 5, cy + 4];
+        const free = (b: [number, number, number, number]) =>
+          !placed.some((o) => b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1]);
+        // Above the star if there is room, else below it, else not at all.
+        const above = Math.max(12, l.y - l.r - 7);
+        const below = Math.min(H - 4, l.y + l.r + 14);
+        const cy = isHover || free(boxAt(above)) ? above : free(boxAt(below)) ? below : null;
+        if (cy == null) continue;
+        placed.push(boxAt(cy));
+        // A dark halo keeps a label readable where it crosses other stars.
+        ctx.globalAlpha = 0.85;
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = "#07090D";
+        ctx.strokeText(l.n.name, cx, cy);
+        ctx.globalAlpha = isHover ? 1 : 0.8;
+        ctx.fillStyle = isHover ? "#EAF0F6" : "#8A93A6";
+        ctx.fillText(l.n.name, cx, cy);
       }
       ctx.globalAlpha = 1;
     };
