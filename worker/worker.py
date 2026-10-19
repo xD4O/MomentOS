@@ -1594,6 +1594,7 @@ def process_live_session(conn, entry_id, media_uri):
     save_agent_flags(conn, entry_id, meta.get("flags") or [])
     conn.commit()
     reflect_entry(conn, entry_id, labelled)
+    score_affect_pending(conn, limit=1)  # this entry: mood from their own words now
     print(f"[worker] indexed live session {entry_id}: {len(seg)} turns, "
           f"media={'yes' if media_uri else 'no'}, "
           f"emb={'yes' if embeddings else 'no'}", flush=True)
@@ -1685,6 +1686,7 @@ def process(conn, model, entry_id, media_uri, kind):
         save_agent_flags(conn, entry_id, meta.get("flags") or [])
         conn.commit()
         reflect_entry(conn, entry_id, full_text)
+        score_affect_pending(conn, limit=1)  # this entry: mood from their own words now
         print(f"[worker] indexed {entry_id}: {len(rows)} segments, "
               f"{duration and round(duration, 1)}s, "
               f"title={'llm' if meta.get('title') else 'fallback'}, "

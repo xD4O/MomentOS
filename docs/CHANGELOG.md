@@ -127,6 +127,8 @@ All notable changes to MomentOS are recorded here. Format follows
 
 ### Fixed
 
+- **A new entry's mood is read from your words as soon as it is indexed**,
+  instead of showing the metadata model's guess until the idle pass.
 - **Fewer near-duplicate topics and facts.** A new topic name that starts
   with a known two-word-or-longer name lands on it ("SANS training course"
   on "SANS training"). Profile facts are also compared word for word with
