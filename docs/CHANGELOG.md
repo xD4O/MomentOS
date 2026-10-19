@@ -127,6 +127,11 @@ All notable changes to MomentOS are recorded here. Format follows
 
 ### Fixed
 
+- **Fewer near-duplicate topics and facts.** A new topic name that starts
+  with a known two-word-or-longer name lands on it ("SANS training course"
+  on "SANS training"). Profile facts are also compared word for word with
+  "the journaler is currently" ignored, since embeddings put even a near
+  copy just over the duplicate line.
 - **Day moods on the Calendar** come from the day's entries (the most common
   mood other than "even") instead of the day-report model, which had
   inherited the old "focused" for nearly every day. Existing days updated.

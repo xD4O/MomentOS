@@ -291,7 +291,13 @@ def save_concepts(conn, entry_id, concepts: list[dict]):
         kind = str(c.get("kind", "idea")).strip().lower()
         if not name or kind not in CONCEPT_KINDS or _CONCEPT_JUNK.match(name):
             continue
-        hit = known.get(concept_key(name))
+        key = concept_key(name)
+        hit = known.get(key)
+        if not hit:
+            # "SANS training course" is the known "SANS training": a new name
+            # that starts with a known name of two or more words.
+            hit = next((v for k, v in known.items()
+                        if k.count(" ") >= 1 and key.startswith(k + " ")), None)
         if hit:
             cid = hit[0]
         else:
@@ -301,7 +307,7 @@ def save_concepts(conn, entry_id, concepts: list[dict]):
                    RETURNING id""",
                 (USER_ID, name, kind),
             ).fetchone()[0]
-            known[concept_key(name)] = (cid, name)
+            known[key] = (cid, name)
         conn.execute(
             """INSERT INTO entry_concepts (entry_id, concept_id, salience)
                VALUES (%s, %s, %s) ON CONFLICT DO NOTHING""",
@@ -386,6 +392,15 @@ def _pin_stems(s: str) -> set[str]:
     words = re.sub(r"[^a-z0-9\s]", " ", s.lower()).split()
     return {re.sub(r"(ing|ed|es|s)$", "", w) or w
             for w in words if len(w) > 1 and w not in _PIN_STOP}
+
+
+_FACT_FILLER = re.compile(r"\b(the )?(journaler|user)('s)?\b|\b(is|are|currently|now|also)\b", re.I)
+
+
+def same_fact(a: str, b: str) -> bool:
+    """Whether a proposed profile fact restates a known one, ignoring the
+    "The journaler is currently" the model wraps around most of them."""
+    return same_pin(_FACT_FILLER.sub(" ", a), _FACT_FILLER.sub(" ", b))
 
 
 def same_pin(a: str, b: str) -> bool:
@@ -558,6 +573,14 @@ def reflect_entry(conn, entry_id, transcript: str):
                    AND lower(fact) = lower(%s)""",
                 (USER_ID, fact),
             ).fetchone()
+        if not dup:
+            # Embeddings put even a near-copy ("Demonstrating Memento to a
+            # colleague…" against "Journaler is currently demonstrating
+            # Memento to a colleague…") at ~0.19, so words are checked too.
+            dup = any(same_fact(fact, r[0]) for r in conn.execute(
+                "SELECT fact FROM profile_facts WHERE user_id=%s AND deleted_at IS NULL",
+                (USER_ID,),
+            ).fetchall())
         if dup:
             continue
         conn.execute(
