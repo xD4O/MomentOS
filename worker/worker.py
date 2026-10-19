@@ -119,9 +119,31 @@ def media_duration(src: Path) -> float | None:
         return None
 
 
+def clean_vision(v: dict) -> dict:
+    """Keep the visual-log keys, with the model's "null" strings made real.
+
+    The visual log once described clothing and the gaming chair in every
+    entry. That reads back as surveillance and says nothing about the day, so
+    only where, the light and visible energy are kept. Asking the 7B vision
+    model for company or "anything unusual" was tried: it saw company in
+    nearly every solo entry and called a headset unusual.
+    """
+    def word(x, n=40):
+        x = str(x).strip() if x is not None else ""
+        return None if x.lower() in ("", "null", "none", "n/a", "unknown") else x[:n]
+
+    light = (word(v.get("light")) or "").lower()
+    return {
+        "place": (word(v.get("place")) or "").lower() or None,
+        "light": light if light in ("daylight", "evening", "dark") else None,
+        "energy": (word(v.get("energy"), 24) or "").lower() or None,
+    }
+
+
 def analyze_vision(conn, entry_id, media: Path, duration: float | None, tmpdir: str):
-    """Visual log: a VLM looks at three frames and notes scene, appearance,
-    and energy. Opt-out via users.settings.vision_enabled=false. Best-effort."""
+    """Visual log: a VLM looks at three frames and notes the place, the light
+    and visible energy. Opt-out via users.settings.vision_enabled=false.
+    Best-effort."""
     import base64
     import urllib.request
 
@@ -151,13 +173,15 @@ def analyze_vision(conn, entry_id, media: Path, duration: float | None, tmpdir: 
 
     prompt = (
         "These are frames from one personal video-journal entry, in time order. "
-        "Return JSON:\n"
-        '  "scene": where this was recorded and time-of-day feel (one short sentence).\n'
-        '  "appearance": the journaler\'s look — clothing, notable details (one short sentence; null if no person visible).\n'
-        '  "energy": one lowercase word for their visible energy (e.g. rested, tired, animated, flat; null if no person).\n'
-        '  "notes": anything else visually notable (short; null if nothing).\n'
-        "If the frames are blank, black, or featureless, say exactly that — "
-        "do NOT guess or invent what might be there."
+        "Return JSON with exactly these keys:\n"
+        '  "place": where it was recorded, two or three lowercase words '
+        '(e.g. "home office", "car", "kitchen", "outdoors", "hotel room").\n'
+        '  "light": one of "daylight", "evening", "dark".\n'
+        '  "energy": one lowercase word for how the person looks '
+        '(e.g. rested, tired, animated, flat, tense); null if no person is visible.\n'
+        "Never describe clothing, hair, glasses, furniture, equipment or decor. "
+        "If the frames are blank, black or featureless, return null for every "
+        "key — do not guess."
     )
     try:
         body = json.dumps({
@@ -171,15 +195,14 @@ def analyze_vision(conn, entry_id, media: Path, duration: float | None, tmpdir: 
             headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(req, timeout=300) as resp:
             vision = json.loads(json.loads(resp.read())["message"]["content"])
-        clean = {k: (str(v).strip()[:300] if v else None)
-                 for k, v in vision.items()
-                 if k in ("scene", "appearance", "energy", "notes")}
+        clean = clean_vision(vision)
         conn.execute(
             "UPDATE entries SET vision = %s WHERE id = %s",
             (json.dumps(clean), entry_id),
         )
         conn.commit()
-        print(f"[worker] vision {entry_id}: {clean.get('scene', '')[:60]}", flush=True)
+        print(f"[worker] vision {entry_id}: {clean.get('place')}, "
+              f"{clean.get('energy')}", flush=True)
     except Exception as e:  # noqa: BLE001
         print(f"[worker] vision skipped for {entry_id}: {e}", flush=True)
 
@@ -521,7 +544,7 @@ def compile_daily_summaries(conn):
                       (SELECT string_agg(a.label, '; ')
                        FROM annotations a
                        WHERE a.entry_id = e.id AND a.deleted_at IS NULL),
-                      e.vision->>'scene', e.vision->>'energy'
+                      e.vision->>'place', e.vision->>'energy'
                FROM entries e
                WHERE e.user_id = %s AND e.deleted_at IS NULL
                  AND e.status = 'indexed' AND e.recorded_at::date = %s
@@ -532,7 +555,7 @@ def compile_daily_summaries(conn):
             f"- {t} [{k}] {title or 'untitled'} — {summ or 'no summary'}"
             f"{f' (mood: {mood})' if mood else ''}"
             f"{f' | flags: {flags}' if flags else ''}"
-            f"{f' | seen: {scene}' if scene else ''}"
+            f"{f' | recorded in: {scene}' if scene else ''}"
             f"{f', looked {energy}' if energy else ''}"
             for t, k, title, summ, mood, flags, scene, energy in rows
         )
@@ -1045,35 +1068,94 @@ def compile_weekly_summaries(conn, include_week: str | None = None,
                   flush=True)
 
 
+# Whisper fills silence with broadcast sign-offs ("MBC 뉴스 …") from its
+# training data; a quote in a script the journal is never spoken in is one.
+_FOREIGN_SCRIPT = re.compile(r"[\u0400-\u04ff\u0600-\u06ff\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")
+FLAG_CAPS = {"action_item": 3, "insight": 1}
+
+
+def is_real_insight(label: str, quote: str) -> bool:
+    """A second opinion on a proposed insight, from the stronger debrief model.
+
+    Asked to find an insight, the metadata model always finds one: a car's
+    down payment, a plan to demo, the weather. A narrow yes/no question is
+    one it can answer. Any failure keeps nothing, since a missing insight
+    costs less than a wrong one.
+    """
+    import urllib.request
+
+    prompt = (
+        "A journaling app wants to save this as an INSIGHT, to show the person "
+        "again in a month.\n"
+        f"Label: {label}\nTheir words: \"{quote}\"\n\n"
+        "It is an insight only if it is a conclusion the person reached about "
+        "their own life, work, habits, relationships or feelings (e.g. "
+        "\"mornings work better for me\", \"I take on too much when I'm "
+        "stressed\"). It is NOT an insight if it is a fact, a price, a plan or "
+        "task, a question, a product or feature idea, small talk, or a "
+        "description of something else.\n"
+        'Return JSON: {"insight": true} or {"insight": false}.'
+    )
+    body = json.dumps({
+        "model": DEBRIEF_MODEL,
+        "messages": [{"role": "user", "content": prompt}],
+        "format": "json", "stream": False, "think": False,
+        "options": {"temperature": 0},
+    }).encode()
+    try:
+        req = urllib.request.Request(
+            f"{OLLAMA_URL}/api/chat", data=body,
+            headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=LLM_META_TIMEOUT) as resp:
+            out = json.loads(json.loads(resp.read())["message"]["content"])
+        return out.get("insight") is True
+    except Exception as e:  # noqa: BLE001
+        print(f"[worker] insight check failed: {e}", flush=True)
+        return False
+
+
 def save_agent_flags(conn, entry_id, flags: list[dict]):
     """Store LLM-proposed action items / insights as agent annotations,
-    anchored to the segment containing the supporting quote when findable."""
+    anchored to the segment containing the supporting quote.
+
+    A flag is kept only when its quote is found, word for word, in something
+    the person said. Without that check, live sessions produced "insights"
+    out of the assistant's own lines ("It sounds like a really exciting
+    project…", the weather report) and quotes the model made up. Insights
+    are capped at one per entry: the model offers one whenever asked, and a
+    second is almost always filler.
+    """
     conn.execute(
         "DELETE FROM annotations WHERE entry_id = %s AND source = 'agent'",
         (entry_id,),
     )
+    kept = {k: 0 for k in FLAG_CAPS}
     for f in flags[:6]:
         ftype = str(f.get("type", "")).strip()
         label = str(f.get("label", "")).strip()[:120]
-        quote = str(f.get("quote", "")).strip()[:200]
-        if ftype not in ("action_item", "insight") or not label:
+        quote = str(f.get("quote", "")).strip().strip('"\'')[:200]
+        if ftype not in FLAG_CAPS or not label or kept[ftype] >= FLAG_CAPS[ftype]:
             continue
-        seg = None
-        if quote:
-            seg = conn.execute(
-                """SELECT id, t_start, t_end FROM segments
-                   WHERE entry_id = %s AND position(lower(%s) in lower(text)) > 0
-                   ORDER BY idx LIMIT 1""",
-                (entry_id, quote[:80]),
-            ).fetchone()
+        if len(quote.split()) < 3 or _FOREIGN_SCRIPT.search(quote):
+            continue
+        seg = conn.execute(
+            """SELECT id, t_start, t_end FROM segments
+               WHERE entry_id = %s AND speaker = 'user'
+                 AND position(lower(%s) in lower(text)) > 0
+               ORDER BY idx LIMIT 1""",
+            (entry_id, quote[:80]),
+        ).fetchone()
+        if not seg:
+            continue
+        if ftype == "insight" and not is_real_insight(label, quote):
+            continue
         conn.execute(
             """INSERT INTO annotations
                (entry_id, segment_id, t_start, t_end, type, source, label, note)
                VALUES (%s, %s, %s, %s, %s, 'agent', %s, %s)""",
-            (entry_id, seg[0] if seg else None,
-             seg[1] if seg else None, seg[2] if seg else None,
-             ftype, label, quote or None),
+            (entry_id, seg[0], seg[1], seg[2], ftype, label, quote),
         )
+        kept[ftype] += 1
 
 
 def llm_metadata(transcript: str) -> dict | None:
@@ -1100,9 +1182,14 @@ def llm_metadata(transcript: str) -> dict | None:
         "'daily life'.\n"
         '  "flags": up to 4 objects {"type", "label", "quote"}. type is '
         '"action_item" (something the journaler said they will, must, or should '
-        'do) or "insight" (a realization or conclusion worth resurfacing later). '
+        'do) or "insight" (a conclusion the journaler reached about their own '
+        "life, work or habits, worth reading again in a month). At most ONE "
+        "insight, and only if there is a real one: facts, prices, plans, "
+        "questions, ideas being brainstormed and small talk are not insights. "
         "label: max 8 words. quote: a short EXACT phrase copied verbatim from the "
-        "transcript that supports it. Empty array if none — do not invent.\n\n"
+        "journaler's own words that supports it. If the transcript has 'You:' "
+        "and 'Assistant:' lines, flags come ONLY from 'You:' lines, never from "
+        "what the assistant said. Empty array if none — do not invent.\n\n"
         f"Transcript:\n{transcript[:12000]}"
     )
     body = json.dumps({
@@ -1289,7 +1376,7 @@ def process_live_session(conn, entry_id, media_uri):
     (from the Realtime API) — never re-transcribe. Embed + metadata, and if a
     session recording was uploaded, add its thumbnail and true duration."""
     seg = conn.execute(
-        """SELECT idx, t_start, t_end, text FROM segments
+        """SELECT idx, t_start, t_end, text, speaker FROM segments
            WHERE entry_id = %s ORDER BY idx""",
         (entry_id,),
     ).fetchall()
@@ -1298,7 +1385,9 @@ def process_live_session(conn, entry_id, media_uri):
     full_text = " ".join(texts)
     fallback_title = " ".join(full_text.split()[:8]) + (
         "…" if len(full_text.split()) > 8 else "")
-    meta = llm_metadata(full_text) or {}
+    # Labelled turns, so the model can tell the person from the assistant.
+    meta = llm_metadata("\n".join(
+        f"{'You' if s[4] == 'user' else 'Assistant'}: {s[3]}" for s in seg)) or {}
     duration = seg[-1][2] if seg else None
 
     thumb_uri = None

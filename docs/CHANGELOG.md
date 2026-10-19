@@ -102,6 +102,17 @@ All notable changes to MomentOS are recorded here. Format follows
 
 ### Fixed
 
+- **Flagged moments are your own words.** Live sessions had the assistant's
+  lines saved as insights ("It sounds like a really exciting project…", the
+  weather report), and a Whisper hallucination too. The extraction model now
+  sees who said what, a flag is kept only when its quote is found in
+  something you said, and insights are capped at one per entry and checked by
+  `DEBRIEF_MODEL` ("is this a conclusion about your own life?"). The same
+  rules removed 60 of 90 existing flags (soft-deleted).
+- **The Visual Log no longer describes your clothes and chair.** It records
+  where, the light and how you looked, and the entry shows "looked tired",
+  adding the place only when it is not your usual one. Past entries were
+  re-analysed.
 - **Answering "trust this folder?" by voice no longer quits the session.**
   Claude Code's trust question starts with "No, exit" highlighted and ignores
   typed letters, so "yes" plus Enter confirmed "No, exit" (Escape quits too).

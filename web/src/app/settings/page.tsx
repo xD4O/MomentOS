@@ -1371,7 +1371,7 @@ export default function SettingsPage() {
             onChange={toggleVision}
             style={{ accentColor: "var(--amber)" }}
           />
-          Let the indexing pass look at video frames (scene, appearance, energy).
+          Let the indexing pass look at video frames (where you are, the light, how you look). Clothing, furniture and equipment are never described.
           Runs entirely on the DGX; appears as the Visual Log line on entries.
         </label>
       </section>

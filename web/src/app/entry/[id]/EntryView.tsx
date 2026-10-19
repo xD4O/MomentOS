@@ -43,7 +43,13 @@ type Entry = {
   entry_no: number;
   user_name: string | null;
   cost_usd: number | null;
-  vision: { scene?: string; appearance?: string; energy?: string; notes?: string } | null;
+  vision: {
+    place?: string | null;
+    light?: string | null;
+    energy?: string | null;
+  } | null;
+  /** The place most entries were recorded in, so only a different one is mentioned. */
+  usual_place: string | null;
   error: string | null;
 };
 
@@ -54,6 +60,20 @@ function fmtTime(s: number) {
 }
 
 const PENDING = new Set(["created", "uploaded", "transcribing"]);
+
+/**
+ * The visual log as a line worth reading: how you looked, and where only when
+ * it is not your usual spot. Clothing and furniture are never recorded.
+ */
+function visualLog(e: Entry): string | null {
+  const v = e.vision;
+  if (!v) return null;
+  const parts = [
+    v.energy && `looked ${v.energy}`,
+    v.place && v.place !== e.usual_place && `in the ${v.place.replace(/^(the|a|an) /, "")}`,
+  ].filter(Boolean);
+  return parts.length ? parts.join(" · ") : null;
+}
 
 export default function EntryView({
   id,
@@ -218,14 +238,12 @@ export default function EntryView({
         {entry.title ?? "Untitled entry"}
       </h2>
 
-      {entry.vision?.scene && (
+      {visualLog(entry) && (
         <p className="mb-3 text-sm" style={{ color: "var(--dim)" }}>
           <span className="label mr-2" style={{ color: "var(--cyan)" }}>
             Visual Log
           </span>
-          {[entry.vision.scene, entry.vision.appearance, entry.vision.energy && `energy: ${entry.vision.energy}`]
-            .filter(Boolean)
-            .join(" · ")}
+          {visualLog(entry)}
         </p>
       )}
       {(entry.summary || entry.mood) && (

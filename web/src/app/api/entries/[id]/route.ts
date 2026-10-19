@@ -12,7 +12,11 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
              WHERE e2.user_id = entries.user_id AND e2.deleted_at IS NULL
                AND e2.recorded_at <= entries.recorded_at) AS entry_no,
             (SELECT settings->>'display_name' FROM users u
-             WHERE u.id = entries.user_id) AS user_name
+             WHERE u.id = entries.user_id) AS user_name,
+            (SELECT mode() WITHIN GROUP (ORDER BY e3.vision->>'place')
+               FROM entries e3
+              WHERE e3.user_id = entries.user_id AND e3.deleted_at IS NULL
+                AND e3.vision->>'place' IS NOT NULL) AS usual_place
      FROM entries WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL
        AND status <> 'sealed'`,
     [id, USER_ID]
