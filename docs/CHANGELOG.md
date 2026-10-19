@@ -7,6 +7,10 @@ All notable changes to MomentOS are recorded here. Format follows
 
 ### Added
 
+- **"A month ago" on the timeline.** A sidebar widget showing the entry
+  from about a month back (or a week, if there is none), and which of its
+  topics are still coming up and which have not come up since. On by default
+  for new installs; switch it on in Settings → timeline widgets otherwise.
 - **The voice agent asks about what went quiet.** Its context now lists
   topics that came up repeatedly but not in three weeks, and undated
   reminders over a month old. It may ask about one per session, only when it
@@ -127,6 +131,7 @@ All notable changes to MomentOS are recorded here. Format follows
 
 ### Fixed
 
+- **Timeline stamps are no longer clipped** by a long summary.
 - **A new entry's mood is read from your words as soon as it is indexed**,
   instead of showing the metadata model's guess until the idle pass.
 - **Fewer near-duplicate topics and facts.** A new topic name that starts

@@ -10,13 +10,18 @@
  * would produce on every fresh install.
  */
 
-export type WidgetId = "focus" | "orbit" | "systems" | "threads";
+export type WidgetId = "focus" | "then" | "orbit" | "systems" | "threads";
 
 export const WIDGETS: { id: WidgetId; label: string; note: string }[] = [
   {
     id: "focus",
     label: "Focus",
     note: "What is slipping and what you keep circling, ranked by pressure rather than by date.",
+  },
+  {
+    id: "then",
+    label: "A month ago",
+    note: "The entry from about a month back, and which of its topics have come up since.",
   },
   {
     id: "orbit",
@@ -35,7 +40,7 @@ export const WIDGETS: { id: WidgetId; label: string; note: string }[] = [
   },
 ];
 
-export const DEFAULT_WIDGETS: WidgetId[] = ["focus", "orbit", "systems", "threads"];
+export const DEFAULT_WIDGETS: WidgetId[] = ["focus", "then", "orbit", "systems", "threads"];
 
 const VALID = new Set<string>(WIDGETS.map((w) => w.id));
 

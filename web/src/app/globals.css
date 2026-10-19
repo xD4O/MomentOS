@@ -515,9 +515,11 @@ input, select, textarea { border-radius: 0; }
   align-items: flex-end;
   gap: 5px;
   text-align: right;
-  min-width: 0;
+  /* The stamp ("2026-10-08 · 23:56 EDT") keeps its width; the summary gives. */
+  min-width: max-content;
 }
 .rec-meta .stamp {
+  white-space: nowrap;
   font-family: var(--font-geist-mono), ui-monospace, monospace;
   font-variant-numeric: tabular-nums;
   font-size: 0.63rem;
@@ -1971,3 +1973,12 @@ html[data-pulse="smooth"] {
 .stale-pins > summary::-webkit-details-marker { display: none; }
 .stale-pins > summary::before { content: "▸"; color: var(--dim); margin-right: 8px; }
 .stale-pins[open] > summary::before { content: "▾"; }
+
+/* Timeline sidebar: "A month ago". */
+.then .then-entry { display: flex; flex-direction: column; gap: 3px; text-decoration: none; border: none; padding: 4px 0 8px; }
+.then .then-entry .nm { color: var(--text-bright); }
+.then .then-entry .why { color: var(--dim); font-size: .82rem; }
+.then .then-entry:hover .nm { color: var(--cyan); }
+.then .then-topics { margin: 6px 0 0; font-size: .82rem; color: var(--text); overflow-wrap: anywhere; }
+.then .then-topics a { color: var(--text); text-decoration: none; border-bottom: 1px dotted var(--line); }
+.then .then-topics a:hover { color: var(--text-bright); }

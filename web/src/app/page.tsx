@@ -102,6 +102,16 @@ function Pager({ page, pages }: { page: number; pages: number }) {
   );
 }
 
+type Then = {
+  id: string;
+  sol: number;
+  title: string | null;
+  summary: string | null;
+  mood: string | null;
+  ago: number;
+  topics: { id: string; name: string; since: number }[];
+};
+
 export default async function Timeline({
   searchParams,
 }: {
@@ -109,7 +119,7 @@ export default async function Timeline({
 }) {
   const { page: pageParam } = await searchParams;
   const page = Math.max(1, Math.floor(Number(pageParam)) || 1);
-  const [entries, statsQ, threadsQ, conceptsQ, dueQ, circlingQ, backlogQ] =
+  const [entries, statsQ, threadsQ, conceptsQ, dueQ, circlingQ, backlogQ, thenQ] =
     await Promise.all([
     db.query<Row>(
       `SELECT e.id, e.kind, e.status, e.recorded_at, e.sol, e.duration_s,
@@ -232,6 +242,31 @@ export default async function Timeline({
                   AND a.type = 'action_item') AS actions`,
       [USER_ID]
     ),
+    // A month ago: the entry closest to 30 days back (else to a week back),
+    // with each of its topics and how often it has come up since.
+    db.query<Then>(
+      `WITH pick AS (
+         SELECT e.id, e.sol, e.title, e.summary, e.mood, e.recorded_at,
+                (current_date - e.recorded_at::date)::int AS ago
+           FROM entries e
+          WHERE e.user_id = $1 AND e.deleted_at IS NULL AND e.archived_at IS NULL
+            AND e.status = 'indexed'
+            AND (current_date - e.recorded_at::date) BETWEEN 5 AND 45
+          ORDER BY ((current_date - e.recorded_at::date) BETWEEN 21 AND 45) DESC,
+                   abs((current_date - e.recorded_at::date) - 30),
+                   abs((current_date - e.recorded_at::date) - 7)
+          LIMIT 1)
+       SELECT p.*, coalesce((
+         SELECT json_agg(json_build_object('id', c.id, 'name', c.name, 'since', (
+                  SELECT count(*)::int FROM entry_concepts ec2
+                    JOIN entries e2 ON e2.id = ec2.entry_id AND e2.deleted_at IS NULL
+                   WHERE ec2.concept_id = c.id AND e2.recorded_at > p.recorded_at))
+                ORDER BY ec.salience DESC)
+           FROM entry_concepts ec JOIN concepts c ON c.id = ec.concept_id
+          WHERE ec.entry_id = p.id), '[]') AS topics
+       FROM pick p`,
+      [USER_ID]
+    ),
   ]);
 
   const rows = entries.rows;
@@ -310,6 +345,50 @@ export default async function Timeline({
       </div>
     </section>
     ),
+    then: (() => {
+      const t = thenQ.rows[0];
+      if (!t) return null;
+      const kept = t.topics.filter((c) => c.since > 0);
+      const dropped = t.topics.filter((c) => c.since === 0);
+      return (
+        <section className="panel then" style={{ padding: "14px 16px 16px" }}>
+          <div className="panel-hd">
+            <span className="label">{t.ago >= 21 ? "A month ago" : "A week ago"}</span>
+            <span className="spacer" />
+            <span className="label">
+              {t.ago} days · SOL {String(t.sol).padStart(3, "0")}
+            </span>
+          </div>
+          <Link href={`/entry/${t.id}`} className="then-entry">
+            <span className="nm">{t.title ?? "Untitled entry"}</span>
+            {t.summary && <span className="why">{t.summary}</span>}
+          </Link>
+          {kept.length > 0 && (
+            <p className="then-topics">
+              <span className="label">Still coming up</span>{" "}
+              {kept.map((c, i) => (
+                <Fragment key={c.id}>
+                  {i > 0 && ", "}
+                  <Link href={`/catalog/${c.id}`}>{c.name}</Link>
+                  <span className="label"> ×{c.since}</span>
+                </Fragment>
+              ))}
+            </p>
+          )}
+          {dropped.length > 0 && (
+            <p className="then-topics">
+              <span className="label">Not since</span>{" "}
+              {dropped.map((c, i) => (
+                <Fragment key={c.id}>
+                  {i > 0 && ", "}
+                  <Link href={`/catalog/${c.id}`}>{c.name}</Link>
+                </Fragment>
+              ))}
+            </p>
+          )}
+        </section>
+      );
+    })(),
     threads: (
     <section
       className="reveal panel"
