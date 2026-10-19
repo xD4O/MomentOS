@@ -107,11 +107,11 @@ export default function PinsPage() {
         <span className="label">{p.source}</span>
       )}
       <button className="chip cyan" style={{ cursor: "pointer", background: "none" }}
-        onClick={() => setStatus(p.id, "done")} title="Mark done">
+        onClick={() => setStatus(p.id, "done")} title="Mark done" aria-label="Mark done">
         ✓
       </button>
       <button className="chip dim" style={{ cursor: "pointer", background: "none" }}
-        onClick={() => setStatus(p.id, "dismissed")} title="Dismiss">
+        onClick={() => setStatus(p.id, "dismissed")} title="Dismiss" aria-label="Dismiss">
         ✕
       </button>
     </div>
@@ -132,11 +132,13 @@ export default function PinsPage() {
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && add()}
           placeholder="Pin a reminder or note…"
+          aria-label="New reminder or note"
           className="mono min-w-64 flex-1 px-3 py-2 text-sm outline-none"
           style={{ background: "var(--panel)", border: "1px solid var(--line)", color: "var(--text-bright)" }}
         />
         <input
           type="date"
+          aria-label="Due date (optional)"
           value={due}
           onChange={(e) => setDue(e.target.value)}
           className="mono px-3 py-2 text-sm outline-none"

@@ -137,11 +137,11 @@ export default function ProfilePage() {
                   <span className="spacer" />
                   <span className="age">{t.age_days}d</span>
                   <button className="chip ok" style={{ cursor: "pointer", background: "none" }}
-                    onClick={() => setThreadStatus(t.id, "resolved")} title="Mark resolved">
+                    onClick={() => setThreadStatus(t.id, "resolved")} title="Mark resolved" aria-label="Mark resolved">
                     ✓
                   </button>
                   <button className="chip dim" style={{ cursor: "pointer", background: "none" }}
-                    onClick={() => setThreadStatus(t.id, "dropped")} title="Drop — stop following up">
+                    onClick={() => setThreadStatus(t.id, "dropped")} title="Drop — stop following up" aria-label="Drop — stop following up">
                     ✕
                   </button>
                 </span>
@@ -154,6 +154,7 @@ export default function ProfilePage() {
                 onChange={(e) => setNewThread(e.target.value)}
                 onKeyDown={(e) => e.key === "Enter" && addThread()}
                 placeholder="Add an open loop to follow up…"
+                aria-label="New open loop"
                 className="mono min-w-0 flex-1 px-3 py-1.5 text-sm outline-none"
                 style={{ background: "var(--panel-2)", border: "1px solid var(--line-dim)", color: "var(--text-bright)" }}
               />
@@ -218,6 +219,7 @@ export default function ProfilePage() {
             ))}
             <div className="mt-3 flex gap-2">
               <select
+                aria-label="Fact category"
                 value={newCat}
                 onChange={(e) => setNewCat(e.target.value)}
                 className="mono px-2 py-1.5 text-xs outline-none"
@@ -232,6 +234,7 @@ export default function ProfilePage() {
                 onChange={(e) => setNewFact(e.target.value)}
                 onKeyDown={(e) => e.key === "Enter" && addFact()}
                 placeholder="Tell the agent something it should know…"
+                aria-label="New profile fact"
                 className="mono min-w-0 flex-1 px-3 py-1.5 text-sm outline-none"
                 style={{ background: "var(--panel-2)", border: "1px solid var(--line-dim)", color: "var(--text-bright)" }}
               />

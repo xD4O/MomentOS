@@ -495,6 +495,7 @@ export default function RecordConsole({
             <input
               ref={fileRef}
               type="file"
+              aria-label="Upload a recording"
               accept="video/*,audio/*"
               className="hidden"
               onChange={(e) => {

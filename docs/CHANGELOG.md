@@ -133,6 +133,9 @@ All notable changes to MomentOS are recorded here. Format follows
 
 ### Fixed
 
+- **Accessibility.** Symbol-only buttons (✓ ✕ ▲ ▼ ‹ › ↻ ▶) and fields
+  that had only a placeholder now have accessible names on every page; the
+  Starmap canvas describes what it shows and links to the Catalog as a list.
 - **Purging an entry removes what was learned from it**: the profile facts
   and open loops drawn from it, and topics no other entry mentions, so a
   name from a deleted entry no longer lingers in the profile, the catalog or

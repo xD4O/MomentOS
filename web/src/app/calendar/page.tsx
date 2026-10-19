@@ -170,13 +170,13 @@ export default function CalendarPage() {
       <div className="view-hd">
         <h1>Mission Calendar</h1>
         <span className="ml-auto flex items-center gap-4">
-          <button className="btn" style={{ padding: ".25em .8em" }} onClick={() => nav(-1)}>
+          <button className="btn" style={{ padding: ".25em .8em" }} onClick={() => nav(-1)} aria-label="Previous month">
             ‹
           </button>
           <span className="mono text-sm" style={{ color: "var(--text-bright)", letterSpacing: ".22em" }}>
             {MONTHS[month]} {year}
           </span>
-          <button className="btn" style={{ padding: ".25em .8em" }} onClick={() => nav(1)}>
+          <button className="btn" style={{ padding: ".25em .8em" }} onClick={() => nav(1)} aria-label="Next month">
             ›
           </button>
         </span>

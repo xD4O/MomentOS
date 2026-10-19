@@ -109,6 +109,7 @@ export default function ComposeConsole({
           onKeyDown={onKeyDown}
           rows={18}
           spellCheck
+          aria-label="Journal entry"
           placeholder="What happened today?
 
 Leave a blank line between thoughts — each block is indexed on its own, the same way a spoken entry is split into turns."

@@ -377,6 +377,7 @@ export default function AgentConsole() {
             rows={2}
             maxLength={4000}
             disabled={!chosen}
+            aria-label="Question for the agent"
             placeholder={
               chosen
                 ? `Ask ${chosen.label}… (Enter to send, Shift+Enter for a new line)`

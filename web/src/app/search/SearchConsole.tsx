@@ -157,6 +157,7 @@ export default function SearchConsole({
         value={q}
         onChange={(e) => setQ(e.target.value)}
         onKeyDown={(e) => mode === "ask" && e.key === "Enter" && ask()}
+        aria-label={mode === "ask" ? "Ask your journal" : "Search transcripts"}
         placeholder={
           mode === "ask"
             ? "Ask your journal anything — answers cite the exact moments…"

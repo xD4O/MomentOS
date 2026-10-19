@@ -743,6 +743,7 @@ export default function SettingsPage() {
             className="mono flex-1 px-3 py-2 text-sm outline-none"
             style={field}
             placeholder="shown on the HUD: LOG ENTRY > NAME"
+            aria-label="Display name"
           />
           <button className="btn" onClick={saveName}>
             Save
@@ -1038,6 +1039,7 @@ export default function SettingsPage() {
                   onClick={previewVoice}
                   disabled={elBusy === "preview"}
                   title="Hear this voice say a line of Memento's"
+                aria-label="Hear this voice say a line of Memento's"
                 >
                   {elBusy === "preview" ? "…" : "▶"}
                 </button>
@@ -1071,6 +1073,7 @@ export default function SettingsPage() {
                   onClick={loadVoices}
                   disabled={elBusy === "voices"}
                   title="Fetch the voices on your ElevenLabs account"
+                aria-label="Fetch the voices on your ElevenLabs account"
                 >
                   {elBusy === "voices" ? "…" : "↻"}
                 </button>
@@ -1408,6 +1411,7 @@ export default function SettingsPage() {
                     disabled={!on || at <= 0}
                     onClick={() => moveWidget(w.id, -1)}
                     title="Move up"
+                    aria-label={`Move ${w.label} up`}
                   >
                     ▲
                   </button>
@@ -1416,6 +1420,7 @@ export default function SettingsPage() {
                     disabled={!on || at < 0 || at >= widgets.length - 1}
                     onClick={() => moveWidget(w.id, 1)}
                     title="Move down"
+                    aria-label={`Move ${w.label} down`}
                   >
                     ▼
                   </button>
@@ -1441,6 +1446,7 @@ export default function SettingsPage() {
             value={current}
             onChange={(e) => setCurrent(e.target.value)}
             placeholder="current passphrase"
+            aria-label="Current passphrase"
             autoComplete="current-password"
             className="mono px-3 py-2 text-sm outline-none"
             style={field}
@@ -1450,6 +1456,7 @@ export default function SettingsPage() {
             value={next}
             onChange={(e) => setNext(e.target.value)}
             placeholder="new passphrase (min 8 characters)"
+            aria-label="New passphrase"
             autoComplete="new-password"
             className="mono px-3 py-2 text-sm outline-none"
             style={field}
@@ -1460,6 +1467,7 @@ export default function SettingsPage() {
             onChange={(e) => setConfirm(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && changePass()}
             placeholder="repeat new passphrase"
+            aria-label="Repeat new passphrase"
             autoComplete="new-password"
             className="mono px-3 py-2 text-sm outline-none"
             style={field}

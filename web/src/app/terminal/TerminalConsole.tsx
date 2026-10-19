@@ -469,6 +469,7 @@ export default function TerminalConsole() {
                 className="term-tab-x"
                 onClick={() => close(s.id)}
                 title="Close session"
+                aria-label="Close session"
               >
                 ✕
               </button>
