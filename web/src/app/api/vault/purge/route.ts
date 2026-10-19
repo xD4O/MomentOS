@@ -11,7 +11,8 @@ export const runtime = "nodejs";
  *     or in the archive can be destroyed by a stray request
  *   - scoped to USER_ID
  *   - segments, annotations and entry_concepts cascade; pins, threads,
- *     profile_facts and story_topics keep their rows with a null source
+ *     profile_facts and story_topics keep their rows with a null source;
+ *     topics no remaining entry mentions are removed
  *   - media objects are removed after the row, and a storage failure does not
  *     fail the request — a stray object is recoverable, a half-deleted row is
  *     not.
@@ -48,6 +49,15 @@ export async function POST(req: NextRequest) {
     `DELETE FROM entries
       WHERE id = ANY($1::uuid[]) AND user_id = $2 AND deleted_at IS NOT NULL`,
     [doomed.map((d) => d.id), USER_ID]
+  );
+
+  // Topics that only those entries mentioned — a person's name, say — would
+  // otherwise outlive them in the catalog and the export.
+  await db.query(
+    `DELETE FROM concepts c
+      WHERE c.user_id = $1
+        AND NOT EXISTS (SELECT 1 FROM entry_concepts ec WHERE ec.concept_id = c.id)`,
+    [USER_ID]
   );
 
   let objects = 0;

@@ -131,6 +131,8 @@ All notable changes to MomentOS are recorded here. Format follows
 
 ### Fixed
 
+- **Purging an entry removes topics only it mentioned**, so a name from a
+  deleted entry no longer lingers in the catalog or the export.
 - **The archive export has everything.** It held entries, transcripts and
   media only. It now also has `memento-everything-else.json`: reminders, the
   profile, open loops, day reports, debriefs, life-story progress and topics
