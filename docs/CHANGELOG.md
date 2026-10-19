@@ -131,6 +131,10 @@ All notable changes to MomentOS are recorded here. Format follows
 
 ### Fixed
 
+- **The archive export has everything.** It held entries, transcripts and
+  media only. It now also has `memento-everything-else.json`: reminders, the
+  profile, open loops, day reports, debriefs, life-story progress and topics
+  with their aliases. File names and transcript headers use local time.
 - **Timeline stamps are no longer clipped** by a long summary.
 - **A new entry's mood is read from your words as soon as it is indexed**,
   instead of showing the metadata model's guess until the idle pass.
