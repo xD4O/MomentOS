@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { CHART } from "@/lib/mood";
 
@@ -32,6 +33,8 @@ export default function StarMap() {
   const edgesRef = useRef<Edge[]>([]);
   const hoverRef = useRef<Node | null>(null);
   const [empty, setEmpty] = useState(false);
+  // What the canvas shows, for screen readers: it is otherwise a blank image.
+  const [summary, setSummary] = useState("Memory starmap");
 
   useEffect(() => {
     let raf = 0;
@@ -62,6 +65,11 @@ export default function StarMap() {
       nodesRef.current = data.nodes.map((n: Node) => ({ ...n, x: 0, y: 0, vx: 0, vy: 0 }));
       edgesRef.current = data.edges;
       layout(nodesRef.current, edgesRef.current);
+      const top = [...nodesRef.current].sort((a, b) => b.n - a.n).slice(0, 5).map((n) => n.name);
+      setSummary(
+        `Memory starmap: ${nodesRef.current.length} topics, ${data.edges.length} links between ` +
+          `topics that share an entry. Brightest: ${top.join(", ")}. The same topics are listed in the Catalog.`
+      );
     })();
 
     const byId = () => new Map(nodesRef.current.map((n) => [n.id, n]));
@@ -268,7 +276,7 @@ export default function StarMap() {
         className="starfield relative overflow-hidden"
         style={{ height: "68vh", background: "#07090D" }}
       >
-        <canvas ref={canvasRef} className="h-full w-full" />
+        <canvas ref={canvasRef} className="h-full w-full" role="img" aria-label={summary} />
         {empty && (
           <div className="absolute inset-0 flex items-center justify-center">
             <p className="label">The sky is empty — concepts appear as entries are indexed.</p>
@@ -282,6 +290,7 @@ export default function StarMap() {
         <span><span style={{ color: CHART.green }}>●</span> places</span>
         <span><span style={{ color: FALLBACK }}>●</span> other</span>
         <span className="ml-auto">star size = entries touched</span>
+        <Link href="/catalog">as a list →</Link>
       </div>
     </div>
   );
