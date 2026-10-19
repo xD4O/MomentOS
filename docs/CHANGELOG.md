@@ -7,6 +7,10 @@ All notable changes to MomentOS are recorded here. Format follows
 
 ### Added
 
+- **The voice agent asks about what went quiet.** Its context now lists
+  topics that came up repeatedly but not in three weeks, and undated
+  reminders over a month old. It may ask about one per session, only when it
+  fits the conversation, and closes the reminder if you say it is done.
 - **Search links.** `/search?q=…` opens with that search run, and the URL
   follows what you type, so reload and back return to it. The empty search
   offers your most frequent topics to start from, and every topic's page

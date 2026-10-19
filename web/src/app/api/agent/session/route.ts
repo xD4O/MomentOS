@@ -40,7 +40,7 @@ const RATES = {
 };
 
 async function buildInstructions(): Promise<string> {
-  const [recent, concepts, solRow, threads, profile, duePins, story] = await Promise.all([
+  const [recent, concepts, solRow, threads, profile, duePins, story, quiet, oldPins] = await Promise.all([
     db.query(
       `SELECT sol, title, summary, mood, recorded_at::date AS day
        FROM entries
@@ -90,6 +90,28 @@ async function buildInstructions(): Promise<string> {
        FROM story_topics
        WHERE user_id = $1 AND status = 'pending'
        ORDER BY ord LIMIT 1`,
+      [USER_ID]
+    ),
+    // Gone quiet: came up at least twice, not in three weeks (as on Catalog).
+    db.query(
+      `SELECT c.name, count(*)::int AS n,
+              (current_date - max(e.recorded_at)::date)::int AS days
+       FROM concepts c
+       JOIN entry_concepts ec ON ec.concept_id = c.id
+       JOIN entries e ON e.id = ec.entry_id AND e.deleted_at IS NULL
+       WHERE c.user_id = $1 AND c.kind IN ('project', 'person', 'idea', 'other')
+       GROUP BY c.id
+       HAVING count(*) >= 2 AND max(e.recorded_at) < now() - interval '21 days'
+       ORDER BY count(*) DESC, max(e.recorded_at) DESC LIMIT 5`,
+      [USER_ID]
+    ),
+    // Undated reminders over a month old (the "Still on?" list on Pins).
+    db.query(
+      `SELECT text, (current_date - created_at::date)::int AS days
+       FROM pins
+       WHERE user_id = $1 AND deleted_at IS NULL AND status = 'active'
+         AND due_on IS NULL AND created_at < now() - interval '30 days'
+       ORDER BY created_at LIMIT 5`,
       [USER_ID]
     ),
   ]);
@@ -159,6 +181,16 @@ ${recentLines || "- none yet; this is one of the first sessions."}
 REMINDERS DUE NOW OR TOMORROW (mention briefly near the start if any exist —
 this is a service the journaler relies on):
 ${pinLines || "- none"}
+
+GONE QUIET — came up repeatedly, not lately:
+${quiet.rows.map((q) => `- ${q.name} (${q.n} entries, last ${q.days} days ago)`).join("\n") || "- none"}
+OLD REMINDERS — pinned over a month ago with no date, never closed:
+${oldPins.rows.map((p) => `- ${p.text} (${p.days} days)`).join("\n") || "- none"}
+At most ONE of these per session, and only where it fits what they are
+already talking about: ask once, lightly, whether it is done, parked or still
+on ("SANS training hasn't come up in a month — still on?"). If they say it is
+done or dropped, close the reminder (list_pins, then update_pin). Never list
+them, never ask twice, never open with one.
 
 When the journaler says "remind me", "pin that", "note that down", or gives a
 task with a date, call create_pin immediately — do not just acknowledge.
