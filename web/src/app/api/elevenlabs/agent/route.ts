@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { db, USER_ID } from "@/lib/db";
-import { elevenConfig, provisionAgent, ElevenError } from "@/lib/elevenlabs";
+import { elevenConfig, provisionAgent, ElevenError, TOOLS_FINGERPRINT } from "@/lib/elevenlabs";
 
 export const runtime = "nodejs";
 
@@ -24,9 +24,11 @@ export async function POST() {
     const agentId = await provisionAgent(key, voiceId, model);
     await db.query(
       `UPDATE users
-       SET settings = jsonb_set(settings, ARRAY['eleven_agent_id'], to_jsonb($1::text))
+       SET settings = jsonb_set(
+             jsonb_set(settings, ARRAY['eleven_agent_id'], to_jsonb($1::text)),
+             ARRAY['eleven_tools_fp'], to_jsonb($3::text))
        WHERE id = $2`,
-      [agentId, USER_ID]
+      [agentId, USER_ID, TOOLS_FINGERPRINT]
     );
     return NextResponse.json({ ok: true, agentId });
   } catch (e) {

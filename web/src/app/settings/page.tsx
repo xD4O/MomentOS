@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import About from "@/components/About";
+import { emitAlwaysOnConfig } from "@/lib/voiceBus";
 import {
   WIDGETS,
   DEFAULT_WIDGETS,
@@ -73,6 +74,8 @@ export default function SettingsPage() {
   const [aoPhrase, setAoPhrase] = useState("");
   const [aoMsg, setAoMsg] = useState<string | null>(null);
   const [aoBusy, setAoBusy] = useState(false);
+  /** The wake phrase as last stored, so a rejected edit can be put back. */
+  const savedWakeRef = useRef("hey memento");
 
   // Proactive nudges
   const [nudge, setNudge] = useState({
@@ -136,7 +139,10 @@ export default function SettingsPage() {
   useEffect(() => {
     fetch("/api/alwayson")
       .then((r) => r.json())
-      .then((d) => setAo((prev) => ({ ...prev, ...d })))
+      .then((d) => {
+        if (typeof d.wake === "string") savedWakeRef.current = d.wake;
+        setAo((prev) => ({ ...prev, ...d }));
+      })
       .catch(() => {});
   }, []);
 
@@ -162,7 +168,32 @@ export default function SettingsPage() {
       return false;
     }
     setAoMsg("Saved.");
+    emitAlwaysOnConfig();
     return true;
+  };
+
+  /**
+   * The wake phrase is the one field here that can be refused (one word, say).
+   * It used to keep showing the refused text, which looked saved until a
+   * reload brought the old phrase back — so a refusal now puts the stored
+   * phrase back in the field and says plainly that nothing changed.
+   */
+  const saveWake = async (raw: string) => {
+    const next = raw.trim();
+    if (next.toLowerCase() === savedWakeRef.current.toLowerCase()) return;
+    const res = await aoPatch({ wake: next });
+    if (!res.ok) {
+      const why = (await res.json().catch(() => ({}))).error ?? "Save failed.";
+      setAo((p) => ({ ...p, wake: savedWakeRef.current }));
+      setAoMsg(`Not saved — still “${savedWakeRef.current}”. ${why}`);
+      return;
+    }
+    const d = await res.json().catch(() => ({}));
+    const stored: string = d.wake ?? next.toLowerCase();
+    savedWakeRef.current = stored;
+    setAo((p) => ({ ...p, wake: stored }));
+    setAoMsg(`Saved. Say “${stored}” to wake it.${d.note ? " " + d.note : ""}`);
+    emitAlwaysOnConfig();
   };
 
   const saveAlwaysOn = async () => {
@@ -186,6 +217,8 @@ export default function SettingsPage() {
         setAoPhrase("");
       }
       setAoMsg("Saved.");
+      savedWakeRef.current = ao.wake.trim().toLowerCase();
+      emitAlwaysOnConfig();
     } finally {
       setAoBusy(false);
     }
@@ -198,6 +231,7 @@ export default function SettingsPage() {
       return;
     }
     setAo((p) => ({ ...p, enabled: !p.enabled }));
+    emitAlwaysOnConfig();
     setAoMsg(
       !ao.enabled
         ? "Always-on is on — arm the microphone from the pill at bottom right."
@@ -1248,7 +1282,10 @@ export default function SettingsPage() {
             <input
               value={ao.wake}
               onChange={(e) => setAo({ ...ao, wake: e.target.value })}
-              onBlur={(e) => saveAoField({ wake: e.target.value })}
+              onBlur={(e) => saveWake(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+              }}
               placeholder="hey memento"
               className="mono px-3 py-2 text-sm outline-none"
               style={field}

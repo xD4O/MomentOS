@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db, USER_ID } from "@/lib/db";
 import { hashPassphrase } from "@/lib/passphrase";
-import { DEFAULT_WAKE, normalize } from "@/lib/alwayson";
+import { DEFAULT_WAKE, normalize, wakeName } from "@/lib/alwayson";
 
 export const runtime = "nodejs";
 
@@ -89,7 +89,12 @@ export async function PATCH(req: NextRequest) {
         { status: 400 }
       );
     await setSetting("alwayson_wake", w);
-    return NextResponse.json({ ok: true });
+    const name = wakeName(w);
+    const note =
+      name.length === 1 && name[0].length < 6
+        ? `“${name[0]}” is too common a word to answer to on its own, so say the whole phrase.`
+        : null;
+    return NextResponse.json({ ok: true, wake: w, note });
   }
 
   for (const [field, key, lo, hi] of [

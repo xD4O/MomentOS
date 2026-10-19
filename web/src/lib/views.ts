@@ -56,16 +56,120 @@ export const VIEW_ALIASES: Record<string, string> = {
   "live session": "live",
   shell: "terminal",
   tmux: "terminal",
+  // The rail's own labels, where they differ from the route. These are what
+  // people read on screen and therefore what they say.
+  stat: "stats",
+  statistics: "stats",
+  metrics: "stats",
+  dashboard: "stats",
+  "star map": "starmap",
+  stars: "starmap",
+  constellation: "starmap",
+  "life story": "story",
+  debrief: "debriefs",
+  "weekly debrief": "debriefs",
+  "weekly debriefs": "debriefs",
+  recorder: "record",
+  capture: "record",
+  recording: "record",
+  pin: "pins",
+  notes: "pins",
+  "about me": "profile",
+  preferences: "settings",
+  options: "settings",
+  config: "settings",
+  agent: "agents",
 };
 
+/**
+ * The name on the rail for each view, where it isn't the view's own name.
+ * Told to the model alongside the list: it was offered "stats" while the
+ * person was looking at a button that says "Telemetry".
+ */
+const RAIL_LABELS: Partial<Record<ViewName, string>> = {
+  stats: "telemetry",
+};
+
+// Words that frame a request rather than name a view: "go to the telemetry
+// page" names one thing, and it is "telemetry".
+const FILLER = new Set([
+  "the", "my", "a", "an", "to", "go", "open", "show", "me", "pull", "up",
+  "bring", "take", "navigate", "switch", "please", "page", "view", "screen",
+  "tab", "section", "panel", "module", "window",
+]);
+
+/** Levenshtein within a bound — enough to absorb a mistranscription. */
+function near(a: string, b: string, max: number): boolean {
+  if (Math.abs(a.length - b.length) > max) return false;
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    for (let j = 1; j <= b.length; j++)
+      cur[j] = Math.min(
+        prev[j] + 1,
+        cur[j - 1] + 1,
+        prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)
+      );
+    prev = cur;
+  }
+  return prev[b.length] <= max;
+}
+
+/**
+ * Resolve whatever was said into a route, or null.
+ *
+ * Exact names and aliases first. Then the same with the framing words taken
+ * out, since the model passes through what it heard — "telemetry page", "the
+ * calendar view" — about as often as the bare name. Then single words inside
+ * the phrase, then a one-edit fuzzy match for mistranscriptions ("telemtry").
+ * The fuzzy step only applies to words of five letters or more: below that,
+ * one edit covers too much of the dictionary ("pins" and "pens", "log" and
+ * "dog") to mean anything.
+ */
 export function viewPath(name: string): string | null {
-  const key = String(name ?? "").trim().toLowerCase().replace(/^the /, "");
-  const resolved = VIEW_ALIASES[key] ?? key;
-  return (VIEWS as Record<string, string>)[resolved] ?? null;
+  const views = VIEWS as Record<string, string>;
+  const lookup = (k: string) => {
+    const resolved = VIEW_ALIASES[k] ?? k;
+    return views[resolved] ?? null;
+  };
+
+  const flat = String(name ?? "")
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!flat) return null;
+
+  const direct = lookup(flat);
+  if (direct) return direct;
+
+  const words = flat.split(" ").filter((w) => !FILLER.has(w));
+  const core = words.join(" ");
+  if (core) {
+    const hit = lookup(core);
+    if (hit) return hit;
+  }
+
+  for (const w of words) {
+    const hit = lookup(w);
+    if (hit) return hit;
+  }
+
+  const names = [...Object.keys(VIEWS), ...Object.keys(VIEW_ALIASES)];
+  for (const w of [core, ...words]) {
+    if (w.length < 5) continue;
+    const close = names.find((n) => n.length >= 5 && near(w, n, 1));
+    if (close) return lookup(close);
+  }
+  return null;
 }
 
 /** The one sentence both providers are told. Derived, never transcribed. */
-export const VIEW_LIST = Object.keys(VIEWS).join(", ");
+export const VIEW_LIST =
+  (Object.keys(VIEWS) as ViewName[])
+    .map((v) => (RAIL_LABELS[v] ? `${v} (shown as "${RAIL_LABELS[v]}")` : v))
+    .join(", ") +
+  '. Pass the view name; the name shown on the rail, like "telemetry", also works.';
 
 const MONTH_NAMES = [
   "january", "february", "march", "april", "may", "june",

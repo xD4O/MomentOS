@@ -7,6 +7,25 @@ All notable changes to MomentOS are recorded here. Format follows
 
 ### Added
 
+- **Answer panel with follow-ups.** A dispatched agent's answer now docks on
+  the right instead of fading from the middle of the screen. It stays until
+  closed, can be minimised to a tab on the edge (marked when a new answer
+  arrives), survives navigation and reloads, and takes typed follow-ups that
+  continue the same conversation. The voice agent can follow up too:
+  `ask_agent` takes `follow_up`. Claude Code and Codex resume their own
+  session — Codex still read-only — and Hermes, or a session that has
+  expired, is sent the earlier exchange instead.
+- **Type a question on the agents page.** `/agents` has a box under the
+  dispatch list with a button per agent to choose who answers (agents that
+  are switched off are shown but can't be picked, and the last choice is
+  remembered). The run streams into the list as before, and the answer also
+  opens in the answer panel, ready for a follow-up. On wide screens the page
+  makes room for the open panel instead of sitting under it.
+- **ElevenLabs tools stay current.** Tool definitions are pushed to the
+  existing agent, in place, the first time a session starts after they
+  change. Before, they reached ElevenLabs only by re-provisioning, which
+  creates a new agent each time.
+
 - **A terminal you can talk to.** `/terminal` is a browser terminal whose
   sessions live in tmux, so they outlive the tab, a reload and a restart of the
   web service. Output streams over SSE and keys go back by POST, behind the same
@@ -37,6 +56,9 @@ All notable changes to MomentOS are recorded here. Format follows
 
 ### Changed
 
+- **The timeline is paged.** It shows ten entries at a time with Newer / Older
+  controls (`/?page=N`) instead of one list of the newest 200. A page number
+  past the end links back to the newest entries.
 - Conversations held outside `/live` are no longer saved as entries unless
   asked for. `/live` sessions still record by default.
 - The voice agent's turn timeout is 45s rather than 7s, so it no longer asks
@@ -51,6 +73,35 @@ All notable changes to MomentOS are recorded here. Format follows
 
 ### Fixed
 
+- **Answering "trust this folder?" by voice no longer quits the session.**
+  Claude Code's trust question starts with "No, exit" highlighted and ignores
+  typed letters, so "yes" plus Enter confirmed "No, exit" (Escape quits too).
+  Menus in terminal sessions are now answered by option: new `terminal_choose`
+  tool and `/api/terminal/{id}/choose` move the highlight with the arrow keys,
+  check that the intended option is highlighted, and only then press Enter.
+  "yes", "trust it", "no", "the second one" and the option's own words all
+  work; anything unclear confirms nothing and returns the options to ask
+  about. `terminal_type` with a short answer while a menu is up goes the same
+  way. New `read_terminal` tool says what a session is showing or asking.
+  Tested on Claude Code's and Codex's trust and update prompts.
+
+- **The live transcript box no longer resizes as you talk.** It grew with
+  every turn between a minimum and a maximum height, and one long unbroken
+  word (a URL in a relayed answer) widened its column and squeezed the session
+  panel beside it. Its height now comes from the row, and long words wrap.
+- **Voice navigation finds views by the names on screen.** "Go to telemetry
+  page" now opens Telemetry: the framing words are ignored, a
+  mistranscription one letter off still matches, and the model is told the
+  names the rail uses as well as the routes.
+- **A custom wake phrase now works everywhere.** It was matched on its last
+  word only — "hey there" woke on any sentence with "there", "where" or
+  "here" in it — and voice commands answered only to "Memento" whatever the
+  phrase was. A phrase whose name is a common short word now has to be said
+  in full, other names count without their "hey" only at the start of what
+  was said, commands answer to the configured name, the local transcriber
+  is primed with the phrase, and the listener picks up changes from Settings
+  without a reload. A refused phrase no longer stays in the field looking
+  saved.
 - **ElevenLabs keys in the old format.** ElevenLabs stopped accepting API keys
   that do not begin `sk_` in August 2026. The failure is a `400`, not a `401`, so
   it reached the UI as raw JSON. It is now recognised on every endpoint and

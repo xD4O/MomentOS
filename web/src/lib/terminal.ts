@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { db, USER_ID } from "@/lib/db";
+import { parseMenu, pickOption, type Menu } from "@/lib/terminalMenu";
 
 /**
  * Terminal sessions, backed by tmux.
@@ -262,6 +263,58 @@ export async function sendBytes(id: string, data: string): Promise<boolean> {
   if (bytes.length > 4096) return false;
   const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0"));
   return (await tmux(["send-keys", "-t", id, "-H", ...hex])).ok;
+}
+
+/** The visible screen as plain text, for reading rather than rendering. */
+export async function screenText(id: string): Promise<string[] | null> {
+  if (!validId(id)) return null;
+  const pane = await tmux(["capture-pane", "-p", "-J", "-t", id]);
+  return pane.ok ? pane.out.replace(/\n$/, "").split("\n") : null;
+}
+
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+export type Choice =
+  | { menu: false }
+  | { menu: true; question: string; options: string[]; chosen: null }
+  | { menu: true; question: string; options: string[]; chosen: string }
+  | { menu: true; question: string; options: string[]; error: string };
+
+/**
+ * Answer a pick-one menu on screen — see lib/terminalMenu.ts for why typing
+ * "yes" into one is not an answer.
+ *
+ * The highlight is moved one step at a time and re-read after each, and Enter
+ * is pressed only once the line under the cursor is the one that was meant.
+ * If the screen changes underneath — a dialog that wraps, redraws, or goes
+ * away — nothing is confirmed.
+ */
+export async function chooseOption(id: string, answer: string): Promise<Choice | null> {
+  const first = await screenText(id);
+  if (!first) return null;
+  const menu = parseMenu(first);
+  if (!menu) return { menu: false };
+
+  const base = { menu: true as const, question: menu.question, options: menu.options.map((o) => o.label) };
+  const target = pickOption(menu.options, answer);
+  if (target == null) return { ...base, chosen: null };
+  const want = menu.options[target].label;
+
+  let now: Menu | null = menu;
+  for (let step = 0; step <= menu.options.length + 1; step++) {
+    if (!now || now.options.length !== menu.options.length)
+      return { ...base, error: "the menu changed before it could be answered" };
+    if (now.selected === target) break;
+    await sendBytes(id, now.selected < target ? "\x1b[B" : "\x1b[A");
+    await pause(80);
+    const lines = await screenText(id);
+    now = lines ? parseMenu(lines) : null;
+  }
+  if (!now || now.selected !== target || now.options[target]?.label !== want)
+    return { ...base, error: "could not move the highlight onto that option" };
+
+  await sendBytes(id, "\r");
+  return { ...base, chosen: want };
 }
 
 export async function resize(id: string, cols: number, rows: number): Promise<boolean> {

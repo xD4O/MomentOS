@@ -43,6 +43,28 @@ function exposeDebugHandle(pc: RTCPeerConnection) {
   (globalThis as unknown as { __memento_pc?: RTCPeerConnection }).__memento_pc = pc;
 }
 
+/** What the agent is told after answering, or failing to answer, a terminal menu. */
+function menuResult(r: {
+  question?: string;
+  options?: string[];
+  chosen?: string | null;
+  error?: string;
+}) {
+  if (r.chosen)
+    return {
+      chosen: r.chosen,
+      asked: r.question,
+      note: "Confirmed. Say which option you picked in a few words.",
+    };
+  if (r.error) return { error: r.error, asked: r.question, options: r.options };
+  return {
+    error: "unclear_choice",
+    asked: r.question,
+    options: r.options,
+    note: "It is waiting on one of these and nothing was confirmed. Read the options out and ask which one, then call terminal_choose.",
+  };
+}
+
 /**
  * The tools the agent can call. Both providers dispatch to the same handlers —
  * only the transport differs, so the behaviour can't drift.
@@ -84,6 +106,7 @@ async function runTool(
         body: JSON.stringify({
           agent: String(args.agent ?? ""),
           prompt: String(args.question ?? ""),
+          followUp: args.follow_up === true,
         }),
       });
       const d = await res.json();
@@ -209,6 +232,35 @@ async function runTool(
       });
       return res.ok ? { renamed: label } : { error: "could not rename that session" };
     }
+    if (name === "terminal_choose") {
+      const answer = String(args.answer ?? "");
+      if (!answer) return { error: "no answer given" };
+      const id = String(args.sessionId ?? "") || activeTerminal();
+      if (!id) return { error: "no session", note: "Open or start a terminal session first." };
+      const r = await fetch(`/api/terminal/${id}/choose`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ answer }),
+      })
+        .then((x) => x.json())
+        .catch(() => null);
+      if (!r || r.error === "terminal disabled") return { error: r?.error ?? "could not reach that session" };
+      if (!r.menu)
+        return {
+          error: "no_menu",
+          note: "Nothing on that screen is waiting for a choice. It may already have been answered — read_terminal shows what is there.",
+        };
+      return menuResult(r);
+    }
+    if (name === "read_terminal") {
+      const id = String(args.sessionId ?? "") || activeTerminal();
+      if (!id) return { error: "no session", note: "Open or start a terminal session first." };
+      const r = await fetch(`/api/terminal/${id}/choose`).then((x) => x.json()).catch(() => null);
+      if (!r || r.error) return { error: r?.error ?? "could not reach that session" };
+      return r.menu
+        ? { ...r, note: "It is waiting on a choice. Say what it is asking in a sentence; answer with terminal_choose once they decide." }
+        : r;
+    }
     if (name === "terminal_type") {
       const text = String(args.text ?? "");
       if (!text) return { error: "nothing to type" };
@@ -220,6 +272,23 @@ async function runTool(
       // between showing them a command and running it, so the caller has to
       // ask for it — see the prompt.
       const submit = args.submit === true;
+
+      // A menu on screen is answered by option, not by typing: the letters of
+      // "yes" are ignored and Enter confirms whatever is highlighted — on
+      // Claude Code's trust question, "No, exit". So a short answer typed
+      // into a menu is treated as the choice it was meant to be, and anything
+      // else is refused rather than sent to confirm the wrong thing.
+      if (text.length <= 80) {
+        const r = await fetch(`/api/terminal/${id}/choose`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ answer: text }),
+        })
+          .then((x) => x.json())
+          .catch(() => null);
+        if (r?.menu) return menuResult(r);
+      }
+
       const res = await fetch(`/api/terminal/${id}/input`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -483,6 +552,8 @@ const TOOLS: { name: string; nav?: boolean; dispatch?: boolean }[] = [
   { name: "lock_console" },
   { name: "open_terminal", nav: true },
   { name: "terminal_type" },
+  { name: "terminal_choose" },
+  { name: "read_terminal" },
   { name: "rename_terminal" },
   { name: "ask_agent", nav: true, dispatch: true },
 ];
@@ -1589,7 +1660,13 @@ export default function LiveConsole({ sol }: { sol: number }) {
         </span>
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-[1.3fr_1fr]">
+      {/*
+        minmax(0, …) rather than bare fr: a bare fr track will not shrink below
+        its content's min-content width, so one long unbroken token in the
+        transcript — a URL in a relayed answer — widened that column and
+        squeezed the session panel, whose aspect ratio then changed its height.
+      */}
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
         <div
           className="panel relative flex flex-col items-center justify-center"
           style={{ aspectRatio: "16/10" }}
@@ -1644,14 +1721,27 @@ export default function LiveConsole({ sol }: { sol: number }) {
           </div>
         </div>
 
-        <div className="panel flex max-h-[60vh] min-h-64 flex-col">
+        {/*
+          The transcript never sizes its own box. It used to grow with every
+          turn between a min and a max height, so the panel visibly stretched
+          as the conversation went on and the grid row (and the session panel
+          beside it) moved with it. The content now sits absolutely inside a
+          box whose height comes from the row — set by the session panel's
+          aspect ratio — or from a fixed height when the columns stack.
+        */}
+        <div className="panel relative h-[55vh] min-h-64 lg:h-auto">
+          <div className="absolute inset-0 flex flex-col">
           <div
-            className="label px-4 py-2.5"
+            className="label shrink-0 px-4 py-2.5"
             style={{ borderBottom: "1px solid var(--line-dim)", color: "var(--amber)" }}
           >
             Session Transcript
           </div>
-          <div ref={scrollRef} className="flex-1 overflow-y-auto px-4 py-3">
+          <div
+            ref={scrollRef}
+            className="min-h-0 flex-1 overflow-y-auto px-4 py-3"
+            style={{ overflowWrap: "anywhere" }}
+          >
             {turns.length === 0 && (
               <p className="label">
                 {mode === "live"
@@ -1676,6 +1766,7 @@ export default function LiveConsole({ sol }: { sol: number }) {
                 <span style={{ color: "var(--text)" }}>{t.text}</span>
               </p>
             ))}
+          </div>
           </div>
         </div>
       </div>

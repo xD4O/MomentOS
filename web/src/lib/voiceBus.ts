@@ -76,3 +76,26 @@ export function onVoiceCommand(fn: (c: VoiceCommand) => void): () => void {
 // The view table lives in ./views so the server can import it too — the tool
 // description handed to the model is derived from it rather than restated.
 export { VIEWS, viewPath, type ViewName } from "@/lib/views";
+
+const CONFIG_EVENT = "momentos:alwayson-config";
+
+/**
+ * Settings changed under the always-on controller.
+ *
+ * The controller lives in the root layout and read its config once, on
+ * mount — so a new wake phrase, a changed idle timeout, or switching always-on
+ * on at all did nothing until a full page reload, and looked as if it had not
+ * been kept.
+ */
+export function emitAlwaysOnConfig() {
+  try {
+    window.dispatchEvent(new Event(CONFIG_EVENT));
+  } catch {
+    /* no window */
+  }
+}
+
+export function onAlwaysOnConfig(fn: () => void): () => void {
+  window.addEventListener(CONFIG_EVENT, fn);
+  return () => window.removeEventListener(CONFIG_EVENT, fn);
+}

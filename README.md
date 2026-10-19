@@ -403,8 +403,11 @@ paid provider until "Hey Memento" matches. A call then opens in place on
 whatever page you're on, and the page edges glow while it's up (accent on your
 turn, signal while the assistant speaks).
 
-- **"Memento, begin / stop / cancel / lock"** are matched on-device and work
-  without a call. Stopping a recording by voice commits it with no review step.
+- The wake phrase is set in Settings. If its name is a common short word
+  ("hey there"), the whole phrase is needed; otherwise the name alone works at
+  the start of what you say.
+- **"Memento, begin / stop / cancel / lock"** — or your wake name in place of
+  "Memento" — are matched on-device and work without a call. Stopping a recording by voice commits it with no review step.
 - **"Disarm"**, "stand down" and "stop listening" switch the microphone off and
   need no name, since they can only ever stop something. "Lock the page" works
   the same way. Mid-call, the same requests arrive as tool calls instead.
@@ -418,9 +421,12 @@ turn, signal while the assistant speaks).
 
 The assistant's `ask_agent` tool queues a question for a local coding agent —
 Claude Code, Codex or Hermes — for anything outside the journal: the web, files,
-code, the weather. The worker drains the queue, the answer is spoken when it
-lands and shown on screen while the voice runs, and `/agents` lists every
-dispatch with its streamed output, timing and cost.
+code, the weather. The worker drains the queue, and the answer is spoken when
+it lands and docked in a panel on the right. The panel stays until closed, can
+be minimised to a tab, and takes typed follow-ups that continue the same
+conversation; the voice agent can follow up too. Claude Code and Codex resume
+their own session for a follow-up; Hermes is sent the earlier exchange.
+`/agents` lists every dispatch with its streamed output, timing and cost.
 
 Every agent is **off until enabled** in Settings, runs read-only, receives only
 the question (never journal content), and concurrent dispatches are capped.

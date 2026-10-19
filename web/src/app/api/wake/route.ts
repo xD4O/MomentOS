@@ -4,6 +4,7 @@ import {
   DEFAULT_WAKE,
   matchCommand,
   matchWake,
+  normalize,
   checkPassphrase,
 } from "@/lib/alwayson";
 
@@ -40,7 +41,13 @@ export async function POST(req: NextRequest) {
     const res = await fetch(ASR, {
       method: "POST",
       body: audio,
-      headers: { "Content-Type": "application/octet-stream" },
+      headers: {
+        "Content-Type": "application/octet-stream",
+        // Biases the local model toward the configured phrase. Without it a
+        // name whisper has no reason to expect ("jarvis", "friday") comes
+        // back as whatever ordinary word it sounds like, and never matches.
+        "X-Hotwords": normalize(cfg.wake ?? DEFAULT_WAKE).slice(0, 80),
+      },
       signal: AbortSignal.timeout(20_000),
     });
     if (!res.ok) throw new Error(`asr ${res.status}`);
@@ -66,14 +73,14 @@ export async function POST(req: NextRequest) {
     // Disarm has to work from behind the lock too — otherwise the only way to
     // stop a locked-but-listening microphone is to speak the passphrase first,
     // which is precisely backwards.
-    const cmd = matchCommand(text);
+    const cmd = matchCommand(text, cfg.wake ?? DEFAULT_WAKE);
     if (cmd?.kind === "disarm")
       return NextResponse.json({ kind: "command", command: cmd });
     const ok = checkPassphrase(text, cfg.phrase_hash);
     return NextResponse.json({ kind: ok ? "unlock" : "none" });
   }
 
-  const command = matchCommand(text);
+  const command = matchCommand(text, cfg.wake ?? DEFAULT_WAKE);
   if (command) return NextResponse.json({ kind: "command", command, text });
 
   const { matched, utterance } = matchWake(text, cfg.wake ?? DEFAULT_WAKE);

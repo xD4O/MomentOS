@@ -266,3 +266,9 @@ ALTER TABLE agent_tasks ADD COLUMN IF NOT EXISTS log text NOT NULL DEFAULT '';
 ALTER TABLE entries DROP CONSTRAINT IF EXISTS entries_kind_check;
 ALTER TABLE entries ADD CONSTRAINT entries_kind_check
   CHECK (kind IN ('video_log','audio_log','live_session','text_log'));
+
+-- Follow-ups. A follow-up continues its parent's conversation with the same
+-- agent: the worker resumes the provider's own session where the CLI allows
+-- it, and replays the earlier exchange into the prompt where it doesn't.
+ALTER TABLE agent_tasks ADD COLUMN IF NOT EXISTS parent_id uuid
+  REFERENCES agent_tasks(id) ON DELETE SET NULL;

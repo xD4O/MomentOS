@@ -1,4 +1,5 @@
 import { VIEW_LIST } from "@/lib/views";
+import { createHash } from "node:crypto";
 import { db, USER_ID } from "@/lib/db";
 
 /**
@@ -385,7 +386,7 @@ const CLIENT_TOOLS = [
     type: "client",
     name: "ask_agent",
     description:
-      "Hand a question to a coding agent running on this machine — for anything outside the journal: the web, the filesystem, code, or what another agent has been doing. Returns immediately with a ticket, NOT an answer; say briefly that you're checking, then keep talking. The answer arrives on its own and you will be told. Never invent the answer while waiting. Use this to ASK an agent a question. It does NOT open anything: \"open a Hermes terminal\", \"start a Claude Code session\" and \"new codex\" are open_terminal, not this.",
+      "Hand a question to a coding agent running on this machine — for anything outside the journal: the web, the filesystem, code, or what another agent has been doing. Returns immediately with a ticket, NOT an answer; say briefly that you're checking, then keep talking. The answer arrives on its own and you will be told. Never invent the answer while waiting. Use this to ASK an agent a question. It does NOT open anything: \"open a Hermes terminal\", \"start a Claude Code session\" and \"new codex\" are open_terminal, not this. Set follow_up to true when the question continues the last answer (\"and tomorrow?\", \"what about the other one?\"): it goes back to the agent that answered, which still has the earlier exchange. Leave it off for a new topic.",
     expects_response: true,
     response_timeout_secs: 15,
     parameters: {
@@ -399,6 +400,11 @@ const CLIENT_TOOLS = [
           type: "string",
           description:
             "the question, self-contained — the agent has no journal context",
+        },
+        follow_up: {
+          type: "boolean",
+          description:
+            "true to continue the previous answer's conversation with the same agent",
         },
       },
       required: ["agent", "question"],
@@ -435,6 +441,34 @@ const CLIENT_TOOLS = [
         sessionId: { type: "string", description: "which session, if not the one on screen" },
       },
       required: ["text"],
+    },
+  },
+  {
+    type: "client",
+    name: "terminal_choose",
+    description: "Answer a question an agent in the terminal is asking with a list of options \u2014 \"Do you trust this folder?\", \"Do you want to make this edit?\", update prompts. Pass what they said (\"yes\", \"trust it\", \"no\", \"the second one\", or the option's words); the matching option is highlighted and confirmed. Use this, never terminal_type, for those menus: typing \"yes\" and pressing Enter confirms whatever is highlighted, which is often \"No, exit\" and closes the session. If nothing matches clearly it confirms nothing and returns the options \u2014 read them out and ask.",
+    expects_response: true,
+    response_timeout_secs: 10,
+    parameters: {
+      type: "object",
+      properties: {
+        answer: { type: "string", description: "what they said — yes, no, trust it, the second one, or the option's words" },
+        sessionId: { type: "string", description: "which session, if not the one on screen" },
+      },
+      required: ["answer"],
+    },
+  },
+  {
+    type: "client",
+    name: "read_terminal",
+    description: "Read what is on a terminal session's screen right now, and any options it is waiting on. Use it when they ask what it says or what it is asking, or before answering for them when you are unsure what it wants. Targets the session on screen unless sessionId is given.",
+    expects_response: true,
+    response_timeout_secs: 10,
+    parameters: {
+      type: "object",
+      properties: {
+        sessionId: { type: "string", description: "which session, if not the one on screen" },
+      },
     },
   },
   {
@@ -544,6 +578,68 @@ export async function provisionAgent(
   const id = data.agent_id ?? data.agentId;
   if (!id) throw new ElevenError(502, "ElevenLabs did not return an agent_id.");
   return id;
+}
+
+/**
+ * Changes whenever the tool definitions do. Stored after a sync, so the next
+ * session knows whether the agent in the account is out of date.
+ */
+export const TOOLS_FINGERPRINT = createHash("sha256")
+  .update(JSON.stringify(CLIENT_TOOLS))
+  .digest("hex")
+  .slice(0, 16);
+
+/**
+ * Bring an existing agent's tools up to date, in place.
+ *
+ * Tools are registered when the agent is provisioned and never again, so every
+ * change since — a new tool, a corrected description — stayed invisible to
+ * ElevenLabs unless someone remembered to re-provision. Re-provisioning is
+ * worse than it sounds: it creates a brand-new agent and leaves the old one in
+ * the account.
+ *
+ * ElevenLabs stores each tool as its own record and the agent holds their ids,
+ * so this updates each record by name, creates any that are missing, and
+ * repoints the agent only if the set of ids actually changed.
+ */
+export async function syncAgentTools(key: string, agentId: string): Promise<void> {
+  const agent = await (await el(key, `/v1/convai/agents/${agentId}`)).json();
+  const ids: string[] = agent?.conversation_config?.agent?.prompt?.tool_ids ?? [];
+
+  const byName = new Map<string, string>();
+  for (const id of ids) {
+    const t = await (await el(key, `/v1/convai/tools/${id}`)).json();
+    if (t?.tool_config?.name) byName.set(t.tool_config.name, id);
+  }
+
+  const next: string[] = [];
+  for (const def of CLIENT_TOOLS) {
+    const id = byName.get(def.name);
+    if (id) {
+      await el(key, `/v1/convai/tools/${id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ tool_config: def }),
+      });
+      next.push(id);
+    } else {
+      const made = await (
+        await el(key, "/v1/convai/tools", {
+          method: "POST",
+          body: JSON.stringify({ tool_config: def }),
+        })
+      ).json();
+      if (made?.id) next.push(made.id);
+    }
+  }
+
+  const unchanged = next.length === ids.length && next.every((i) => ids.includes(i));
+  if (!unchanged)
+    await el(key, `/v1/convai/agents/${agentId}`, {
+      method: "PATCH",
+      body: JSON.stringify({
+        conversation_config: { agent: { prompt: { tool_ids: next } } },
+      }),
+    });
 }
 
 export { ElevenError };

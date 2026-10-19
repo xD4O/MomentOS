@@ -2,11 +2,14 @@ import { VIEW_LIST } from "@/lib/views";
 import { NextRequest, NextResponse } from "next/server";
 import { db, USER_ID } from "@/lib/db";
 import { AGENTS, tiers } from "@/lib/agents";
+import { DEFAULT_WAKE, wakeName } from "@/lib/alwayson";
 import {
   elevenConfig,
   voiceProvider,
   conversationToken,
   ElevenError,
+  syncAgentTools,
+  TOOLS_FINGERPRINT,
 } from "@/lib/elevenlabs";
 
 export const runtime = "nodejs";
@@ -53,7 +56,8 @@ async function buildInstructions(): Promise<string> {
       [USER_ID]
     ),
     db.query(
-      `SELECT (current_date - journal_started_on) + 1 AS sol
+      `SELECT (current_date - journal_started_on) + 1 AS sol,
+              coalesce(settings->>'alwayson_wake', '${DEFAULT_WAKE}') AS wake
        FROM users WHERE id = $1`,
       [USER_ID]
     ),
@@ -120,6 +124,12 @@ async function buildInstructions(): Promise<string> {
         `- ${p.text} (${p.overdue ? "OVERDUE, was due" : "due"} ${p.due_on})`
     )
     .join("\n");
+
+  // Spoken commands answer to the configured wake name, so the prompt has to
+  // tell them the name that will actually work.
+  const callName = wakeName(String(solRow.rows[0]?.wake ?? DEFAULT_WAKE))
+    .map((w) => w[0].toUpperCase() + w.slice(1))
+    .join(" ");
 
   return `You are Memento, a voice journaling companion. Today is SOL ${solRow.rows[0]?.sol ?? "?"} of the journal (${new Date().toISOString().slice(0, 10)}). You are having a spoken conversation — keep responses SHORT (one to three sentences), warm, and natural. You listen far more than you speak.
 
@@ -197,6 +207,15 @@ THE TERMINAL — real sessions on this machine:
   typing into it. Open/start/new plus an agent's name is ALWAYS this, never
   ask_agent — you can do it, so never say you cannot.
 - "type X in there", "ask Claude to Y", "run Z" -> terminal_type.
+- Agents in a terminal often stop and ask with a list of options — "Do you
+  trust this folder?", "Do you want to make this edit?". "Yes", "trust it",
+  "no", "the second one" -> terminal_choose with what they said. NEVER answer
+  those with terminal_type: Enter confirms whatever is highlighted, and on the
+  trust question that is "No, exit", which closes the session. A freshly
+  started Claude Code or Codex session in a new folder usually opens on that
+  question — if they just started one, offer to answer it.
+- "what's it saying", "what's it asking" -> read_terminal, then say it in a
+  sentence or two; do not read the whole screen aloud.
 - "call this one X", "rename the Hermes session to Y" -> rename_terminal. The
   name is only a label; it does not change what is running.
 - In a Claude Code, Codex or Hermes session, a prompt is meant to be sent:
@@ -230,7 +249,7 @@ DRIVING THE CONSOLE — do it, don't describe it:
 They do NOT have to be on the live view to talk to you, so never tell them to go
 there. Open it with show_view only if they ask for it, or if they say they want
 to start or record a session — in which case open the capture view and tell them
-the recorder responds to "Memento, begin video entry" and "Memento, stop entry".
+the recorder responds to "${callName}, begin video entry" and "${callName}, stop entry".
 Those phrases are handled by the console itself, not by you, so never claim to
 have started or stopped a recording yourself.
 
@@ -283,6 +302,26 @@ async function mintElevenSession(instructions: string, listen: boolean) {
       },
       { status: 501 }
     );
+
+  // Tool definitions changed since the agent last heard them: update it before
+  // this conversation starts, once per change. A failure is logged and the
+  // call goes ahead on the old tools rather than not at all.
+  const { rows: fp } = await db.query(
+    `SELECT settings->>'eleven_tools_fp' AS fp FROM users WHERE id = $1`,
+    [USER_ID]
+  );
+  if (fp[0]?.fp !== TOOLS_FINGERPRINT) {
+    try {
+      await syncAgentTools(cfg.key, cfg.agentId);
+      await db.query(
+        `UPDATE users SET settings = jsonb_set(settings, '{eleven_tools_fp}', to_jsonb($1::text))
+          WHERE id = $2`,
+        [TOOLS_FINGERPRINT, USER_ID]
+      );
+    } catch (e) {
+      console.warn("[elevenlabs] tool sync failed:", e instanceof Error ? e.message : e);
+    }
+  }
 
   try {
     const { token, conversationId } = await conversationToken(cfg.key, cfg.agentId);
@@ -463,7 +502,7 @@ export async function POST(req: NextRequest) {
       type: "function",
       name: "ask_agent",
       description:
-        "Hand a question to a coding agent running on this machine — for anything outside the journal: the web, the filesystem, code, or what another agent has been doing. Returns immediately with a ticket, NOT an answer; say briefly that you're checking, then keep talking. The answer arrives on its own and you will be told. Never invent the answer while waiting. Use this to ASK an agent a question. It does NOT open anything: \"open a Hermes terminal\", \"start a Claude Code session\" and \"new codex\" are open_terminal, not this.",
+        "Hand a question to a coding agent running on this machine — for anything outside the journal: the web, the filesystem, code, or what another agent has been doing. Returns immediately with a ticket, NOT an answer; say briefly that you're checking, then keep talking. The answer arrives on its own and you will be told. Never invent the answer while waiting. Use this to ASK an agent a question. It does NOT open anything: \"open a Hermes terminal\", \"start a Claude Code session\" and \"new codex\" are open_terminal, not this. Set follow_up to true when the question continues the last answer (\"and tomorrow?\", \"what about the other one?\"): it goes back to the agent that answered, which still has the earlier exchange. Leave it off for a new topic.",
       parameters: {
         type: "object",
         properties: {
@@ -475,6 +514,11 @@ export async function POST(req: NextRequest) {
             type: "string",
             description:
               "the question, self-contained — the agent has no journal context",
+          },
+          follow_up: {
+            type: "boolean",
+            description:
+              "true to continue the previous answer's conversation with the same agent",
           },
         },
         required: ["agent", "question"],
@@ -507,6 +551,30 @@ export async function POST(req: NextRequest) {
           sessionId: { type: "string", description: "which session, if not the one on screen" },
         },
         required: ["text"],
+      },
+    },
+    {
+      type: "function",
+      name: "terminal_choose",
+      description: "Answer a question an agent in the terminal is asking with a list of options \u2014 \"Do you trust this folder?\", \"Do you want to make this edit?\", update prompts. Pass what they said (\"yes\", \"trust it\", \"no\", \"the second one\", or the option's words); the matching option is highlighted and confirmed. Use this, never terminal_type, for those menus: typing \"yes\" and pressing Enter confirms whatever is highlighted, which is often \"No, exit\" and closes the session. If nothing matches clearly it confirms nothing and returns the options \u2014 read them out and ask.",
+      parameters: {
+        type: "object",
+        properties: {
+          answer: { type: "string", description: "what they said — yes, no, trust it, the second one, or the option's words" },
+          sessionId: { type: "string", description: "which session, if not the one on screen" },
+        },
+        required: ["answer"],
+      },
+    },
+    {
+      type: "function",
+      name: "read_terminal",
+      description: "Read what is on a terminal session's screen right now, and any options it is waiting on. Use it when they ask what it says or what it is asking, or before answering for them when you are unsure what it wants. Targets the session on screen unless sessionId is given.",
+      parameters: {
+        type: "object",
+        properties: {
+          sessionId: { type: "string", description: "which session, if not the one on screen" },
+        },
       },
     },
     {

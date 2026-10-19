@@ -91,6 +91,42 @@ export function nameMatches(word: string, name = "memento"): boolean {
   return within(word, normalize(name), word.length <= 4 ? 0 : 1);
 }
 
+// A leading greeting is not part of the name: "hey jarvis" is addressed to
+// "jarvis", and the greeting is the word the wake model drops most often.
+const GREETINGS = new Set(["hey", "hi", "hello", "ok", "okay", "yo", "oi"]);
+
+/** The words of a wake phrase that name the assistant: "hey jarvis" -> ["jarvis"]. */
+export function wakeName(wake = DEFAULT_WAKE): string[] {
+  const all = normalize(wake).split(" ").filter(Boolean);
+  const rest = GREETINGS.has(all[0] ?? "") ? all.slice(1) : all;
+  return rest.length ? rest : all.length ? all : ["memento"];
+}
+
+/**
+ * What a clip has to contain to count as addressing the assistant.
+ *
+ * The name on its own, when it is distinctive enough to stand alone —
+ * "memento", "jarvis", "computer". A single short name is not: set the phrase
+ * to "hey there" and the name alone is "there", which one edit away also
+ * matches "where", "these" and "here", so every other sentence in the room
+ * would open the microphone. Those need the whole phrase.
+ */
+function addressedBy(wake: string): string[] {
+  const name = wakeName(wake);
+  if (name.length > 1 || name[0].length >= 6) return name;
+  return normalize(wake).split(" ").filter(Boolean);
+}
+
+/**
+ * Index just past the first place `target` occurs in `words`, or -1.
+ * `lastStart` limits how far into the clip it may begin.
+ */
+function findPhrase(words: string[], target: string[], lastStart = Infinity): number {
+  for (let i = 0; i + target.length <= words.length && i <= lastStart; i++)
+    if (target.every((t, k) => nameMatches(words[i + k], t))) return i + target.length;
+  return -1;
+}
+
 function actionAt(words: string[], i: number): string | null {
   for (const [canon, variants] of Object.entries(ACTIONS)) {
     // check two-word variants first ("lock up") so they win over "lock"
@@ -115,7 +151,7 @@ function objectAfter(words: string[], i: number): string | null {
  * in the clip so ordinary conversation about "starting" something can't
  * trigger a recording.
  */
-export function matchCommand(text: string, name = "memento"): Command | null {
+export function matchCommand(text: string, wake = DEFAULT_WAKE): Command | null {
   const words = wordsOf(text);
 
   /**
@@ -148,10 +184,13 @@ export function matchCommand(text: string, name = "memento"): Command | null {
   )
     return { kind: "disarm" };
 
-  const nameAt = words.findIndex((w) => nameMatches(w, name));
-  if (nameAt === -1) return null;
+  // Commands are addressed by whatever the assistant is called here, not by a
+  // hardcoded "memento" — a renamed wake phrase used to leave every command
+  // still answering only to the old name.
+  const after = findPhrase(words, addressedBy(wake));
+  if (after === -1) return null;
 
-  for (let i = nameAt + 1; i < words.length; i++) {
+  for (let i = after; i < words.length; i++) {
     const action = actionAt(words, i);
     if (!action) continue;
     const obj = objectAfter(words, i + 1);
@@ -177,13 +216,24 @@ export function matchWake(
   wake = DEFAULT_WAKE
 ): { matched: boolean; utterance: string } {
   const words = wordsOf(text);
-  // The name carries the wake, not the whole phrase: a dropped "hey" is the
-  // single most common transcription of "hey memento", and requiring the
-  // prefix would reject it.
-  const bare = normalize(wake).split(" ").slice(-1)[0] || "memento";
-  const i = words.findIndex((w) => nameMatches(w, bare));
-  if (i === -1) return { matched: false, utterance: "" };
-  return { matched: true, utterance: words.slice(i + 1).join(" ") };
+  // The name carries the wake rather than the whole phrase where it can: a
+  // dropped "hey" is the single most common transcription of "hey memento",
+  // and requiring the prefix would reject it. See addressedBy for when it
+  // can't.
+  const full = normalize(wake).split(" ").filter(Boolean);
+  const name = addressedBy(wake);
+  let after = findPhrase(words, full);
+  if (after === -1 && name.length < full.length) {
+    // "memento" was measured against real speech in this room and is matched
+    // anywhere. Any other name is usually an ordinary word too — "see you
+    // friday" must not wake "hey friday" — so without its greeting it counts
+    // only where someone addressing it would put it: at the start, allowing
+    // one word of hesitation before it.
+    const isDefault = normalize(wake) === DEFAULT_WAKE;
+    after = findPhrase(words, name, isDefault ? Infinity : 1);
+  }
+  if (after === -1) return { matched: false, utterance: "" };
+  return { matched: true, utterance: words.slice(after).join(" ") };
 }
 
 /**

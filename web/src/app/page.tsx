@@ -66,7 +66,50 @@ function StatusChip({ status }: { status: string }) {
   return <span className="chip pulse">{status}</span>;
 }
 
-export default async function Timeline() {
+/**
+ * Entries per page. The list used to load the newest 200 and run on for as
+ * long as there were records, so the page grew with the journal and the
+ * telemetry beside it was left behind a long way up. Ten is a sitting's
+ * worth; older ones are a page turn away rather than a long scroll.
+ */
+const PAGE_SIZE = 10;
+
+function pageHref(n: number) {
+  return n <= 1 ? "/" : `/?page=${n}`;
+}
+
+/** Newer on the left, as the list reads newest first. */
+function Pager({ page, pages }: { page: number; pages: number }) {
+  return (
+    <nav className="pager" aria-label="Timeline pages">
+      {page > 1 ? (
+        <Link className="btn" href={pageHref(page - 1)} rel="prev">
+          ← Newer
+        </Link>
+      ) : (
+        <span className="btn" aria-disabled="true">← Newer</span>
+      )}
+      <span className="stamp">
+        Page {page} / {pages}
+      </span>
+      {page < pages ? (
+        <Link className="btn" href={pageHref(page + 1)} rel="next">
+          Older →
+        </Link>
+      ) : (
+        <span className="btn" aria-disabled="true">Older →</span>
+      )}
+    </nav>
+  );
+}
+
+export default async function Timeline({
+  searchParams,
+}: {
+  searchParams: Promise<{ page?: string }>;
+}) {
+  const { page: pageParam } = await searchParams;
+  const page = Math.max(1, Math.floor(Number(pageParam)) || 1);
   const [entries, statsQ, threadsQ, conceptsQ, dueQ, circlingQ, backlogQ] =
     await Promise.all([
     db.query<Row>(
@@ -75,9 +118,9 @@ export default async function Timeline() {
          FROM entries e
         WHERE e.user_id = $1 AND e.deleted_at IS NULL AND e.archived_at IS NULL
           AND e.status <> 'sealed'
-        ORDER BY e.recorded_at DESC
-        LIMIT 200`,
-      [USER_ID]
+        ORDER BY e.recorded_at DESC, e.id DESC
+        LIMIT $2 OFFSET $3`,
+      [USER_ID, PAGE_SIZE, (page - 1) * PAGE_SIZE]
     ),
     db.query<Stats>(
       `SELECT (SELECT count(*)::int FROM entries
@@ -197,6 +240,7 @@ export default async function Timeline() {
   const threads = threadsQ.rows;
   const concepts = conceptsQ.rows;
   const topN = concepts[0]?.n ?? 1;
+  const pages = Math.max(1, Math.ceil((s?.records ?? 0) / PAGE_SIZE));
   const coverage = s?.sol ? Math.round((s.logged_days / s.sol) * 100) : 0;
 
   /**
@@ -346,7 +390,17 @@ export default async function Timeline() {
       </div>
 
       <div className="split">
-        {rows.length === 0 ? (
+        {rows.length === 0 && page > 1 ? (
+          <div className="panel flex flex-col items-center gap-5 px-6 py-16 text-center">
+            <p style={{ color: "var(--dim)" }}>
+              Page {page} is past the end of the log — there are {pages} page
+              {pages === 1 ? "" : "s"}.
+            </p>
+            <Link className="btn" href="/">
+              ← Newest entries
+            </Link>
+          </div>
+        ) : rows.length === 0 ? (
           <div className="panel flex flex-col items-center gap-5 px-6 py-16 text-center">
             <p className="mono" style={{ color: "var(--text-bright)", letterSpacing: ".1em" }}>
               NO ENTRIES ON RECORD
@@ -393,6 +447,7 @@ export default async function Timeline() {
                 </span>
               </Link>
             ))}
+            {pages > 1 && <Pager page={page} pages={pages} />}
           </div>
         )}
 

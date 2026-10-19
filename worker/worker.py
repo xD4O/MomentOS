@@ -1269,6 +1269,21 @@ AGENT_ARGV = {
 }
 AGENT_PARSE = {"claude_code": "claude_json", "codex": "codex_jsonl",
                "hermes": "text"}
+# Continuing a provider-side session, for follow-ups. Claude Code and Codex
+# report a session id in their structured output and can resume it. Codex's
+# `exec resume` has no -s flag, so the read-only sandbox is set through config
+# instead — dropping it would let a follow-up write where the first question
+# could not. Hermes's one-shot mode prints no session id, so it is absent here
+# and always gets the earlier exchange replayed into the prompt instead.
+AGENT_RESUME = {
+    "claude_code": ["claude", "-p", "{prompt}", "--resume", "{thread}",
+                    "--output-format", "stream-json", "--verbose"],
+    "codex": ["codex", "exec", "resume", "{thread}", "{prompt}", "--json",
+              "-c", 'sandbox_mode="read-only"', "--skip-git-repo-check"],
+}
+# How much of an earlier exchange to replay when a session can't be resumed.
+REPLAY_TURNS = 4
+REPLAY_CHARS = 2000
 AGENT_TIMEOUT_S = int(os.environ.get("AGENT_TIMEOUT_S", "300"))
 
 
@@ -1419,24 +1434,76 @@ def claim_agent_task(conn):
           SELECT id FROM agent_tasks WHERE status = 'queued'
           ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1
         )
-        RETURNING id, agent, prompt
+        RETURNING id, agent, prompt, parent_id
         """
     ).fetchone()
     conn.commit()
     return row
 
 
-def run_agent_task(conn, task_id, agent, prompt):
+def _earlier_exchange(conn, parent_id):
+    """The conversation a follow-up continues, oldest first: (prompt, result,
+    thread_id) per answered turn."""
+    return conn.execute(
+        """
+        WITH RECURSIVE chain AS (
+          SELECT id, parent_id, prompt, result, thread_id, 0 AS depth
+            FROM agent_tasks WHERE id = %s
+          UNION ALL
+          SELECT t.id, t.parent_id, t.prompt, t.result, t.thread_id, c.depth + 1
+            FROM agent_tasks t JOIN chain c ON t.id = c.parent_id
+           WHERE c.depth < 30
+        )
+        SELECT prompt, result, thread_id FROM chain ORDER BY depth DESC
+        """,
+        (parent_id,),
+    ).fetchall()
+
+
+def _replayed(prompt, history):
+    """A follow-up as a self-contained prompt, for an agent with no session to
+    resume. Only the last few turns, trimmed: enough for "and the one before
+    that?" to mean something, not a transcript."""
+    parts = ["This continues an earlier exchange with you.", ""]
+    for q, a, _ in history[-REPLAY_TURNS:]:
+        parts += [f"Question: {q}", f"Your answer: {(a or '')[:REPLAY_CHARS]}", ""]
+    parts.append(f"Follow-up question: {prompt}")
+    return "\n".join(parts)
+
+
+def run_agent_task(conn, task_id, agent, prompt, parent_id=None):
     argv_tpl = AGENT_ARGV.get(agent)
     if not argv_tpl:
         raise RuntimeError(f"unknown agent {agent!r}")
-    argv = [prompt if a == "{prompt}" else a for a in argv_tpl]
+    history = _earlier_exchange(conn, parent_id) if parent_id else []
+    resume_id = history[-1][2] if history else None
+
+    def build(tpl, text):
+        return [text if a == "{prompt}" else resume_id if a == "{thread}" else a
+                for a in tpl]
+
+    if history and resume_id and agent in AGENT_RESUME:
+        argv = build(AGENT_RESUME[agent], prompt)
+    elif history:
+        argv = build(argv_tpl, _replayed(prompt, history))
+    else:
+        argv = build(argv_tpl, prompt)
     cwd = str(Path(__file__).resolve().parent.parent)
     buf = _LogBuffer(conn, task_id)
-    buf.add(f"$ {' '.join(argv[:2])} …")
+    buf.add(f"$ {' '.join(argv[:3] if 'resume' in argv[:3] else argv[:2])} …"
+            + (" (follow-up)" if history else ""))
     t0 = time.monotonic()
-    answer, cost, thread = _stream_agent(
-        argv, cwd, AGENT_PARSE.get(agent, "text"), buf, AGENT_TIMEOUT_S)
+    mode = AGENT_PARSE.get(agent, "text")
+    try:
+        answer, cost, thread = _stream_agent(argv, cwd, mode, buf, AGENT_TIMEOUT_S)
+    except RuntimeError:
+        # A provider session can expire or be pruned. Rather than fail the
+        # follow-up, ask again with the earlier exchange spelled out.
+        if not (history and resume_id and agent in AGENT_RESUME):
+            raise
+        buf.add("▸ session could not be resumed — replaying the earlier exchange")
+        argv = build(argv_tpl, _replayed(prompt, history))
+        answer, cost, thread = _stream_agent(argv, cwd, mode, buf, AGENT_TIMEOUT_S)
     ms = int((time.monotonic() - t0) * 1000)
     if not answer:
         raise RuntimeError("agent returned nothing")
@@ -1456,9 +1523,9 @@ def drain_agent_tasks(conn):
     row = claim_agent_task(conn)
     if row is None:
         return False
-    task_id, agent, prompt = row
+    task_id, agent, prompt, parent_id = row
     try:
-        run_agent_task(conn, task_id, agent, prompt)
+        run_agent_task(conn, task_id, agent, prompt, parent_id)
     except subprocess.TimeoutExpired:
         conn.rollback()
         conn.execute(
@@ -1489,9 +1556,14 @@ _wake_model = None
 _wake_lock = None
 
 
-def _wake_transcribe(audio: bytes) -> str:
+def _wake_transcribe(audio: bytes, hotwords: str | None = None) -> str:
     """Transcribe a short clip. Serialized: concurrent GPU decodes on the same
-    model are not safe, and the clips are short enough that a queue is fine."""
+    model are not safe, and the clips are short enough that a queue is fine.
+
+    `hotwords` is the configured wake phrase. It nudges the decoder toward
+    spelling the assistant's name the way the matcher expects; a custom name
+    the model has no prior for otherwise comes back as the nearest ordinary
+    word and never matches."""
     global _wake_model
     from faster_whisper import WhisperModel  # noqa: PLC0415
 
@@ -1522,7 +1594,8 @@ def _wake_transcribe(audio: bytes) -> str:
             f.write(audio)
             f.flush()
             segs, _ = _wake_model.transcribe(
-                f.name, language="en", beam_size=1, vad_filter=True)
+                f.name, language="en", beam_size=1, vad_filter=True,
+                hotwords=hotwords or None)
             return " ".join(s.text for s in segs).strip()
 
 
@@ -1551,8 +1624,9 @@ def serve_wake_asr():
                 self.end_headers()
                 return
             audio = self.rfile.read(n)
+            hint = (self.headers.get("X-Hotwords") or "").strip()[:80]
             try:
-                text = _wake_transcribe(audio)
+                text = _wake_transcribe(audio, hint)
                 body = json.dumps({"text": text}).encode()
                 self.send_response(200)
             except Exception as e:  # noqa: BLE001

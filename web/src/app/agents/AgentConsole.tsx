@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { rl } from "@/lib/reveal";
+import { emitAnswer } from "@/lib/answerBus";
 
 type Task = {
   id: string;
@@ -23,6 +24,8 @@ const TONE: Record<Task["status"], string> = {
   error: "var(--crit)",
   cancelled: "var(--dim)",
 };
+
+const PICK = "momentos:agent-pick";
 
 function clock(iso: string) {
   return new Date(iso).toTimeString().slice(0, 8);
@@ -63,6 +66,20 @@ export default function AgentConsole() {
   const offsets = useRef<Record<string, number>>({});
   const [live, setLive] = useState(true);
   const scrollRef = useRef<HTMLDivElement>(null);
+
+  // Typing a question here, rather than only by voice.
+  const [pick, setPick] = useState<string>(() => {
+    try {
+      return localStorage.getItem(PICK) ?? "";
+    } catch {
+      return "";
+    }
+  });
+  const [draft, setDraft] = useState("");
+  const [sending, setSending] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  /** Asked from this page and not yet answered — handed to the panel when they are. */
+  const asked = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     let stop = false;
@@ -121,6 +138,65 @@ export default function AgentConsole() {
     };
   }, [tasks, open]);
 
+  // An answer to something typed here goes to the answer panel as well, which
+  // is where a follow-up can be asked.
+  useEffect(() => {
+    for (const t of tasks) {
+      if (!asked.current.has(t.id)) continue;
+      if (t.status !== "done" && t.status !== "error") continue;
+      asked.current.delete(t.id);
+      emitAnswer({
+        id: t.id,
+        agent: agents.find((a) => a.id === t.agent)?.label ?? t.agent,
+        ok: t.status === "done",
+        text: String((t.status === "done" ? t.result : t.error) ?? "").trim(),
+      });
+    }
+  }, [tasks, agents]);
+
+  const enabled = agents.filter((a) => a.tier === "ask");
+  // The remembered choice, if it is still switched on; otherwise the first
+  // agent that is.
+  const chosen = enabled.find((a) => a.id === pick) ?? enabled[0] ?? null;
+
+  const choose = (id: string) => {
+    setPick(id);
+    try {
+      localStorage.setItem(PICK, id);
+    } catch {
+      /* only a convenience */
+    }
+  };
+
+  const ask = async () => {
+    const prompt = draft.trim();
+    if (!prompt || !chosen || sending) return;
+    setSending(true);
+    setProblem(null);
+    try {
+      const res = await fetch("/api/agents/ask", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ agent: chosen.id, prompt, source: "user" }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setProblem(d.message ?? d.error ?? "Could not send that.");
+        return;
+      }
+      setDraft("");
+      asked.current.add(d.taskId);
+      // Open it, so its output streams in as the agent works.
+      setOpen((prev) => new Set(prev).add(d.taskId));
+      setLive(true);
+      const fresh = await (await fetch("/api/agents")).json().catch(() => null);
+      if (fresh?.tasks) setTasks(fresh.tasks);
+      scrollRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+    } finally {
+      setSending(false);
+    }
+  };
+
   const inFlight = tasks.filter(
     (t) => t.status === "queued" || t.status === "running"
   ).length;
@@ -173,9 +249,10 @@ export default function AgentConsole() {
         >
           {tasks.length === 0 && (
             <p className="label" style={{ padding: "1.25rem", whiteSpace: "normal" }}>
-              Nothing dispatched yet. Enable an agent in Settings, then ask the
-              voice agent something outside the journal — the weather, a
-              question about a repo, what another agent has been doing.
+              Nothing dispatched yet. Enable an agent in Settings, then type a
+              question below or ask the voice agent something outside the
+              journal — the weather, a question about a repo, what another
+              agent has been doing.
             </p>
           )}
           {tasks.map((t, i) => {
@@ -254,6 +331,75 @@ export default function AgentConsole() {
           })}
         </div>
       </section>
+
+      <form
+        className="panel mt-4 px-4 py-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void ask();
+        }}
+      >
+        <div className="mb-2 flex flex-wrap items-center gap-2">
+          <span className="label mr-1">ask</span>
+          {agents.map((a) => {
+            const on = a.tier === "ask";
+            const active = chosen?.id === a.id;
+            return (
+              <button
+                key={a.id}
+                type="button"
+                className={active ? "chip cyan" : "chip dim"}
+                style={{ cursor: on ? "pointer" : "not-allowed", opacity: on ? 1 : 0.45 }}
+                disabled={!on}
+                aria-pressed={active}
+                onClick={() => choose(a.id)}
+                title={on ? a.hint : `${a.label} is off — enable it in Settings → Agents`}
+              >
+                {a.label}
+              </button>
+            );
+          })}
+        </div>
+        <div className="flex items-end gap-3">
+          <textarea
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                void ask();
+              }
+            }}
+            rows={2}
+            maxLength={4000}
+            disabled={!chosen}
+            placeholder={
+              chosen
+                ? `Ask ${chosen.label}… (Enter to send, Shift+Enter for a new line)`
+                : "No agent is switched on — enable one in Settings → Agents"
+            }
+            className="min-w-0 flex-1 px-3 py-2 text-sm outline-none"
+            style={{
+              resize: "vertical",
+              color: "var(--text-bright)",
+              background: "var(--panel-2)",
+              border: "1px solid var(--line-dim)",
+            }}
+          />
+          <button
+            className="btn"
+            type="submit"
+            disabled={!chosen || !draft.trim() || sending}
+          >
+            {sending ? "Sending…" : "Ask"}
+          </button>
+        </div>
+        {problem && (
+          <p className="mt-2 text-xs" style={{ color: "var(--crit)" }}>
+            {problem}
+          </p>
+        )}
+      </form>
 
       <p className="label mt-4" style={{ whiteSpace: "normal", maxWidth: "60ch", opacity: 0.7 }}>
         Agents run read-only and receive only the question — never your journal.

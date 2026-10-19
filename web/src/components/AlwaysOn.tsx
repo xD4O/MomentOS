@@ -2,7 +2,12 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { emitVoiceCommand, onVoiceCommand, viewPath } from "@/lib/voiceBus";
+import {
+  emitVoiceCommand,
+  onAlwaysOnConfig,
+  onVoiceCommand,
+  viewPath,
+} from "@/lib/voiceBus";
 import {
   closeHeldSession,
   endHeldSession,
@@ -152,6 +157,22 @@ export default function AlwaysOn() {
     setStage(s);
   }, []);
 
+  // Re-read whenever Settings says something changed, and when the tab comes
+  // back into view (a change made in another tab).
+  const [cfgRev, setCfgRev] = useState(0);
+  useEffect(() => {
+    const bump = () => setCfgRev((n) => n + 1);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") bump();
+    };
+    const off = onAlwaysOnConfig(bump);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      off();
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, []);
+
   useEffect(() => {
     fetch("/api/alwayson")
       .then((r) => r.json())
@@ -170,7 +191,14 @@ export default function AlwaysOn() {
           ]);
       })
       .catch(() => {});
-  }, []);
+  }, [cfgRev]);
+
+  // Switched off in Settings while armed: the pill disappears below, so the
+  // microphone has to go with it rather than keep listening with nothing on
+  // screen to say so.
+  useEffect(() => {
+    if (cfg && !cfg.enabled && stageRef.current !== "off") disarmRef.current();
+  }, [cfg]);
 
   /** Ship one speech burst to the local matcher and act on the verdict. */
   const submitClip = useCallback(
