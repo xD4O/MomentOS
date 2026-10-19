@@ -72,6 +72,9 @@ export default function RecordConsole({
   const [message, setMessage] = useState<string | null>(null);
   const [sealOpen, setSealOpen] = useState(false);
   const [sealDate, setSealDate] = useState("");
+  // Earliest date a capsule can be sealed to: tomorrow, in local time (a UTC
+  // date skipped tomorrow every evening after 8 pm Eastern).
+  const [sealMin, setSealMin] = useState("");
   const [clock, setClock] = useState("--:--");
 
   useEffect(() => {
@@ -433,7 +436,12 @@ export default function RecordConsole({
             {!sealOpen ? (
               <button
                 className="btn cyan"
-                onClick={() => setSealOpen(true)}
+                onClick={() => {
+                  const d = new Date();
+                  d.setDate(d.getDate() + 1);
+                  setSealMin(d.toLocaleDateString("en-CA"));
+                  setSealOpen(true);
+                }}
                 title="Hide this entry until a future date — a message to future you"
               >
                 ◍ Seal as Time Capsule…
@@ -443,7 +451,7 @@ export default function RecordConsole({
                 <input
                   type="date"
                   value={sealDate}
-                  min={new Date(Date.now() + 86400000).toISOString().slice(0, 10)}
+                  min={sealMin}
                   onChange={(e) => setSealDate(e.target.value)}
                   className="field"
                   style={{ width: 168, colorScheme: "dark", color: "var(--cyan)" }}

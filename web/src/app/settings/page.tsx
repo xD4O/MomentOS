@@ -580,7 +580,7 @@ export default function SettingsPage() {
 
   const pickTheme = async (t: string) => {
     setTheme(t);
-    document.documentElement.dataset.theme = t === "amber" ? "" : t;
+    document.documentElement.setAttribute("data-theme", t === "amber" ? "" : t);
     await fetch("/api/account", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
