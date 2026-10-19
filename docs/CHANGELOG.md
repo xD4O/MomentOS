@@ -7,6 +7,10 @@ All notable changes to MomentOS are recorded here. Format follows
 
 ### Added
 
+- **Search links.** `/search?q=…` opens with that search run, and the URL
+  follows what you type, so reload and back return to it. The empty search
+  offers your most frequent topics to start from, and every topic's page
+  links to a search of the transcripts for it.
 - **People.** A page listing everyone in the log, most recently mentioned
   first: how many entries they come up in, when you last mentioned them, the
   last thing you said about them (linked to that moment), and open reminders

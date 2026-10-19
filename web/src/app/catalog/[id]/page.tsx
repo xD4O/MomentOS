@@ -65,6 +65,9 @@ export default async function ConceptPage({
               : day(dates[0])}
           </span>
         )}
+        <Link href={`/search?q=${encodeURIComponent(concept.name)}`} className="label">
+          search transcripts →
+        </Link>
         {concept.aliases.length > 0 && (
           <span className="label" style={{ whiteSpace: "normal" }}>
             also called {concept.aliases.join(", ")}
